@@ -3,7 +3,8 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import type { ChatStore } from "../../core/ports.ts";
 import { MAX_POINT_WORDS, MAX_SECTION_POINTS, MAX_TAKEAWAY_WORDS, normalizeSectionCard, SECTION_TONES, type SectionCardDetails } from "../../core/section-card.ts";
-import { loadPaperFigure } from "./paper-figure.ts";
+import { printedId } from "../../core/paper-cache.ts";
+import { loadPaperFigure, printedIdInput } from "./paper-figure.ts";
 
 /**
  * papersplainer: `section`. One section of the paper laid out as a reading
@@ -15,7 +16,7 @@ import { loadPaperFigure } from "./paper-figure.ts";
 const sectionInput = Type.Object({
 	title: Type.String({ minLength: 1, maxLength: 120, description: "The section's title, in plain words (\"How reads become counts\")." }),
 	kicker: Type.Optional(Type.String({ maxLength: 60, description: "Where this is in the paper: \"Methods · p. 4\", \"Figure 2 · p. 6\"." })),
-	figure: Type.Optional(Type.Integer({ minimum: 1, description: "The number of the paper's figure this section is about. It is shown at the top. Leave out only when the section has no figure." })),
+	figure: Type.Optional(printedIdInput("The number or id of the paper's figure this section is about (3, or \"M.1\"). It is shown at the top. Leave out only when the section has no figure.")),
 	layout: Type.Optional(Type.Union([Type.Literal("stack"), Type.Literal("side")], {
 		description: "\"stack\" (default): figure on top, points below. \"side\": the figure stays pinned beside the points; use it when the points walk through a multi-panel figure, one point per panel.",
 	})),
@@ -51,14 +52,15 @@ export function createSectionTool(ctx: { chatId: string; chatStore: Pick<ChatSto
 						number: found.number,
 						cropped: found.cropped === true,
 						path: found.file,
-						caption: `Figure ${found.number}${found.caption ? `. ${found.caption}` : ""}`,
+						...(found.label ? { label: found.label } : {}),
+						caption: `Figure ${printedId(found)}${found.caption ? `. ${found.caption}` : ""}`,
 						mimeType: image.mimeType,
 						snapshotId: image.snapshotId,
 						width: image.width,
 						height: image.height,
 					},
 				};
-				shown = found.cropped ? `Figure ${found.number}` : `page ${found.page}, which carries Figure ${found.number} (the whole page is shown: one of your points should say where on it to look)`;
+				shown = found.cropped ? `Figure ${printedId(found)}` : `page ${found.page}, which carries Figure ${printedId(found)} (the whole page is shown: one of your points should say where on it to look)`;
 			}
 			return { text: `Shown to the learner as a section card: "${card.title}", ${card.points.length} point${card.points.length === 1 ? "" : "s"}, with ${shown}. Do not restate it. Add at most one line, then stop and wait.`, details };
 		}),

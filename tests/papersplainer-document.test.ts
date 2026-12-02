@@ -11,7 +11,8 @@ import {
 	cropsForPage, decodeImage, describeDocument, findSection, mistralToMarkdown, paperOutline, pageMark, readSection,
 	searchPaper, SECTION_PART_CHARS, splitSections,
 } from "../src/core/paper-document.ts";
-import { chatPaperKey, forgetChatPaper, paperCacheDir, paperKeyForFile, readManifest } from "../src/agent/subagents/paper-cache-store.ts";
+import { chatPaperKey, figuresDir, forgetChatPaper, paperCacheDir, paperKeyForFile, readManifest } from "../src/agent/subagents/paper-cache-store.ts";
+import { DOCUMENT_VERSION } from "../src/core/paper-document.ts";
 import { ensurePaperDocument, mistralFetchOverride, paperConverterKeys, paperMarkdownPath } from "../src/agent/subagents/paper-document.ts";
 import { createPaperTextTool } from "../src/agent/tools/paper-text.ts";
 import { createPaperFigureTool } from "../src/agent/tools/paper-figure.ts";
@@ -121,7 +122,13 @@ describe("converting a paper once", () => {
 		const first = await ensurePaperDocument(PDF, KEY);
 		assert.equal(first.document.converter, "pdf-text");
 		assert.deepEqual(first.document.sections.map((s) => s.title).slice(1), ["Abstract", "1 Introduction", "2 Methods", "3 Results", "4 Discussion"]);
-		assert.deepEqual(first.figures.map((f) => [f.number, f.page, f.cropped === true]), [[1, 2, true], [2, 3, false], [3, 3, false]]);
+		// All three are cut out from the page's own geometry: the embedded
+		// images, and (new) the vector drawing that Figure 2 is.
+		assert.deepEqual(first.figures.map((f) => [f.number, f.page, f.cropped === true]), [[1, 2, true], [2, 3, true], [3, 3, true]]);
+		// The table is stored as an image of the table itself.
+		assert.deepEqual(first.document.tables.map((t) => [t.number, t.page, t.file, t.cropped === true]), [[1, 2, "table-1.png", true]]);
+		assert.ok(fs.existsSync(path.join(figuresDir(KEY), "table-1.png")));
+		assert.equal(first.document.version, DOCUMENT_VERSION);
 		assert.ok(fs.existsSync(paperMarkdownPath(KEY)));
 		assert.equal(readManifest(KEY)?.document?.pages, 3);
 		const stamp = fs.statSync(paperMarkdownPath(KEY)).mtimeMs;
@@ -189,6 +196,11 @@ describe("the paper tool", () => {
 
 		const figure = createPaperFigureTool({ chatId: chat.id, chatStore });
 		assert.match(textOf(await figure.execute("f1", { figure: 1 })), /Shown to the learner: the figure itself\. Figure 1 \(page 2\)/);
-		assert.match(textOf(await figure.execute("f2", { figure: 2 })), /the whole of page 3/);
+		// A vector drawing is cut out too now; ids may be given as text.
+		assert.match(textOf(await figure.execute("f2", { figure: "Figure 2" })), /Shown to the learner: the figure itself\. Figure 2 \(page 3\)/);
+		assert.match(textOf(await figure.execute("f3", { table: 1 })), /Shown to the learner: the table itself\. Table 1 \(page 2\): Datasets used in this study\./);
+		await assert.rejects(figure.execute("f4", { figure: 9 }), /there is no Figure 9; this paper's figures are: 1, 2, 3/);
+		await assert.rejects(figure.execute("f5", { table: "A.9" }), /there is no Table A\.9; this paper's tables are: 1/);
+		await assert.rejects(figure.execute("f6", {}), /exactly one of `figure` or `table`/);
 	});
 });

@@ -22,9 +22,10 @@ import {
 	type SubjectRecord,
 } from "../core/contracts.ts";
 import type { GraphContextPick } from "../core/native-messages.ts";
-import { outlineOf, outlineSteps, planSteps, practiceResults, stepPosition, type ProgressStep, type SubjectProgress } from "../core/subject-progress.ts";
+import { outlineOf, outlineSteps, planSteps, practiceResults, stepPosition, type PaperReadSummary, type ProgressStep, type SubjectProgress } from "../core/subject-progress.ts";
 import { chatPaperKey, readManifest, setChatPaper } from "../agent/subagents/paper-cache-store.ts";
-import { paperFormulaIndex } from "../core/paper-cache.ts";
+import { paperFormulaIndex, printedId } from "../core/paper-cache.ts";
+import { notebookStatus } from "./notebook.ts";
 import { paperOutline } from "../core/paper-document.ts";
 import { isNotebookEmpty, notebookText } from "../core/notebook.ts";
 import { paperConverterKeys } from "../agent/subagents/paper-document.ts";
@@ -358,10 +359,35 @@ function walkthroughSteps(chat: ChatRecord): ProgressStep[] | null {
  * far the walkthrough is, how practice went, and what the conversations
  * added to the map. No model call and no judgement of understanding.
  */
+/** What the paper's cache holds, for the Progress view. Null before the paper is read. */
+export function paperReadSummary(paperKey: string | undefined): PaperReadSummary | undefined {
+	const manifest = paperKey ? readManifest(paperKey) : null;
+	const doc = manifest?.document;
+	if (!manifest || !doc) return undefined;
+	return {
+		converter: doc.converter,
+		pages: doc.pages,
+		chars: doc.chars,
+		...(doc.note ? { note: doc.note } : {}),
+		sections: doc.sections.map((s) => ({ n: s.n, title: s.title, level: s.level, ...(s.page ? { page: s.page } : {}), chars: s.end - s.start })),
+		figures: (manifest.figures ?? []).map((f) => ({ id: printedId(f), page: f.page, cropped: f.cropped === true, caption: f.caption.slice(0, 140) })),
+		tables: doc.tables.map((t) => ({ id: printedId(t), ...(t.page ? { page: t.page } : {}), stored: Boolean(t.file), cropped: t.cropped === true, caption: t.caption.slice(0, 140) })),
+		formulas: manifest.formulas
+			? { library: manifest.formulas.library, cards: Object.entries(manifest.formulas.cards).map(([name, card]) => ({ name, title: card.title })), ...(manifest.formulas.passes ? { passes: manifest.formulas.passes } : {}) }
+			: null,
+		toyFiles: (manifest.toy?.files ?? []).map((f) => f.name),
+		...(doc.cleanup ? { cleaned: { ...(doc.cleanup.runningHeader ? { runningHeader: doc.cleanup.runningHeader } : {}), headingsDemoted: doc.cleanup.headingsDemoted, headingsPromoted: doc.cleanup.headingsPromoted, figureLabelRuns: doc.cleanup.figureLabelRuns, tableCellRuns: doc.cleanup.tableCellRuns } } : {}),
+	};
+}
+
 export function subjectProgress(subject: SubjectRecord): SubjectProgress {
 	const walkthrough = subjectChat(subject, "walkthrough");
 	const practice = subjectChat(subject, "practice");
+	const status = notebookStatus(subject.id);
+	const paper = subject.kind === "paper" ? paperReadSummary(subject.paperKey) : undefined;
 	return {
+		...(status ? { notebookStatus: { state: status.state, ...(status.message ? { message: status.message } : {}) } } : {}),
+		...(paper ? { paper } : {}),
 		steps: walkthrough ? walkthroughSteps(walkthrough) : null,
 		practice: practice ? practiceResults(practice.messages) : null,
 		concepts: subjectPropositions(subject, Number.POSITIVE_INFINITY),

@@ -62,6 +62,11 @@ jobs:
           du -sm "$app"/resources/server/standalone/node_modules/* "$app"/resources/server/standalone/node_modules/@*/* 2>/dev/null | sort -rn | head -40 | sed 's/^/SIZE module: /'
       # Checks on the packaged app. They run after the installer is saved, so
       # a failure here is reported without withholding the installer.
+      # Every package left outside the server bundle must find its own
+      # dependencies from where the packaged copy sits (0.7.8 shipped without
+      # @shikijs/core being reachable; the server logged it at every launch).
+      - name: Check packaged external packages
+        run: node scripts/check-packaged-externals.mjs "dist/win-unpacked/resources/server/standalone"
       - name: Initialize packaged providers offline
         run: |
           payload="dist/win-unpacked/resources/server/standalone"

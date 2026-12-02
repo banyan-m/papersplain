@@ -8,7 +8,8 @@
  * by page. Figure images are replaced in the text by a one-line marker.
  */
 
-import { findFigureCaptions, type FigureCaption } from "./paper-cache.ts";
+import type { CleanupReport } from "./paper-cleanup.ts";
+import { findCaptions, findFigureCaptions, printedId, type FigureCaption } from "./paper-cache.ts";
 
 export type PaperConverter = "mistral" | "pdf-text";
 
@@ -30,11 +31,30 @@ export interface PaperDocument {
 	pages: number;
 	chars: number;
 	sections: PaperSection[];
-	/** Table labels found in the text ("Table 2"), with their opening words. */
-	tables: { number: number; page?: number; caption: string }[];
+	/** Tables found by their captions ("Table 2", "Table A.9"). */
+	tables: PaperTable[];
 	/** Why the fallback converter was used although a Mistral key exists. */
 	note?: string;
+	/** DOCUMENT_VERSION when converted; an older one is converted again. */
+	version?: number;
+	/** What the text-layer cleanup did (core/paper-cleanup.ts). */
+	cleanup?: CleanupReport;
 }
+
+export interface PaperTable {
+	/** As printed; 0 with `label` set when the id is not a plain number. */
+	number: number;
+	label?: string;
+	page?: number;
+	caption: string;
+	/** The table as an image under the cache's figures folder, when stored:
+	 *  the table itself when `cropped`, otherwise its whole page. */
+	file?: string;
+	cropped?: boolean;
+}
+
+/** Bump when conversion changes enough that stored papers should be redone. */
+export const DOCUMENT_VERSION = 2;
 
 export const PAGE_MARK = /<!-- page (\d+) -->/g;
 export const pageMark = (page: number): string => `<!-- page ${page} -->`;
@@ -81,7 +101,10 @@ export function splitSections(markdown: string): PaperSection[] {
 	const kept: typeof raw = [];
 	for (let i = 0; i < raw.length; i++) {
 		const end = raw[i + 1]?.start ?? markdown.length;
-		if (kept.length > 0 && end - raw[i]!.start < MIN_SECTION_CHARS && kept.length >= 1 && raw[i]!.level >= kept.at(-1)!.level && i !== raw.length - 1) continue;
+		// A short section directly above a deeper heading is that heading's
+		// parent ("2. Results" above "2.1. …"), not a stray: keep it.
+		const parent = raw[i + 1] !== undefined && raw[i + 1]!.level > raw[i]!.level;
+		if (kept.length > 0 && end - raw[i]!.start < MIN_SECTION_CHARS && !parent && raw[i]!.level >= kept.at(-1)!.level && i !== raw.length - 1) continue;
 		kept.push(raw[i]!);
 	}
 	const capped = kept.length > MAX_SECTIONS ? kept.filter((s) => s.level === 1 || s.level === Math.min(...kept.map((k) => k.level))).slice(0, MAX_SECTIONS) : kept;
@@ -90,23 +113,20 @@ export function splitSections(markdown: string): PaperSection[] {
 	return list.map((s, i) => ({ n: i + 1, ...s, end: list[i + 1]?.start ?? markdown.length, page: pageAt(markdown, s.start + 1) }));
 }
 
-/** Table labels at the start of a line ("Table 2." / "**Table 2:**"). */
-export function findTables(markdown: string): PaperDocument["tables"] {
-	const found = new Map<number, PaperDocument["tables"][number]>();
-	const label = /^(?:[#>*_\s]*)(?:Table|TABLE)\s*(\d{1,3})\s*(?:[.:|]|\*\*|__|—|–|-\s)\s*(.*)$/gm;
-	for (const m of markdown.matchAll(label)) {
-		const number = Number(m[1]);
-		if (found.has(number)) continue;
-		found.set(number, { number, page: pageAt(markdown, m.index), caption: m[2]!.replace(/[*_|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160) });
-	}
-	return [...found.values()].sort((a, b) => a.number - b.number);
+/** Tables by their captions, in printed order. */
+export function findTables(markdown: string): PaperTable[] {
+	const pages = markdown.split(PAGE_MARK);
+	// split() with one capture group: [before, page, text, page, text, …]
+	const texts: { page: number; text: string }[] = pages[0]!.trim() ? [{ page: 0, text: pages[0]! }] : [];
+	for (let i = 1; i < pages.length; i += 2) texts.push({ page: Number(pages[i]), text: pages[i + 1] ?? "" });
+	return findCaptions(texts, "table").map((t) => ({ number: t.number, ...(t.label ? { label: t.label } : {}), ...(t.page > 0 ? { page: t.page } : {}), caption: t.caption.slice(0, 160) }));
 }
 
 export function describeDocument(markdown: string, converter: PaperConverter, pages: number, createdAt: string, note?: string): PaperDocument {
-	return { converter, createdAt, pages, chars: markdown.length, sections: splitSections(markdown), tables: findTables(markdown), ...(note ? { note } : {}) };
+	return { converter, createdAt, pages, chars: markdown.length, sections: splitSections(markdown), tables: findTables(markdown), ...(note ? { note } : {}), version: DOCUMENT_VERSION };
 }
 
-export interface OutlineFigure { number: number; page: number; caption: string; cropped?: boolean }
+export interface OutlineFigure { number: number; label?: string; page: number; caption: string; cropped?: boolean }
 
 /** What an agent is shown first: the paper's parts, figures and tables. */
 export function paperOutline(doc: PaperDocument, figures: readonly OutlineFigure[]): string {
@@ -117,12 +137,13 @@ export function paperOutline(doc: PaperDocument, figures: readonly OutlineFigure
 		...doc.sections.map((s) => `${"  ".repeat(s.level - 1)}${s.n}. ${s.title}${s.page ? ` (p. ${s.page})` : ""}, ${(s.end - s.start).toLocaleString("en-US")} chars`),
 	];
 	if (figures.length > 0) {
-		lines.push("", "Figures (show one with `paper_figure`, by its number):");
-		for (const f of figures) lines.push(`  Figure ${f.number} (p. ${f.page})${f.cropped ? "" : ", shown as its whole page"}: ${f.caption.slice(0, 160)}`);
+		lines.push("", "Figures (show one with `paper_figure`, by its number or id):");
+		for (const f of figures) lines.push(`  Figure ${printedId(f)} (p. ${f.page})${f.cropped ? "" : ", shown as its whole page"}: ${f.caption.slice(0, 160)}`);
 	} else lines.push("", "No numbered figures were found.");
 	if (doc.tables.length > 0) {
-		lines.push("", "Tables (they are inside the section text):");
-		for (const t of doc.tables) lines.push(`  Table ${t.number}${t.page ? ` (p. ${t.page})` : ""}: ${t.caption}`);
+		const stored = doc.tables.some((t) => t.file);
+		lines.push("", stored ? "Tables (show one with `paper_figure`, table: its id; their cells are also in the section text):" : "Tables (they are inside the section text):");
+		for (const t of doc.tables) lines.push(`  Table ${printedId(t)}${t.page ? ` (p. ${t.page})` : ""}${t.file && !t.cropped ? ", shown as its whole page" : ""}: ${t.caption}`);
 	}
 	return lines.join("\n");
 }

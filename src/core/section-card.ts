@@ -31,7 +31,7 @@ export interface SectionCardDetails {
 	kicker?: string;
 	layout: SectionLayout;
 	/** The paper's figure shown with the section, when one was asked for. */
-	figure?: ShowImageDetails & { number: number; cropped: boolean };
+	figure?: ShowImageDetails & { number: number; label?: string; cropped: boolean };
 	points: SectionPoint[];
 	takeaway: string;
 }
@@ -39,7 +39,7 @@ export interface SectionCardDetails {
 export interface SectionCardInput {
 	title: string;
 	kicker?: string;
-	figure?: number;
+	figure?: number | string;
 	layout?: SectionLayout;
 	points: { label: string; text: string; tone?: SectionTone }[];
 	takeaway: string;

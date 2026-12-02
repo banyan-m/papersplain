@@ -17,6 +17,12 @@ export const notebookModelOverride: { current?: PiEngine } = {};
 
 const queues = new Map<string, Promise<void>>();
 
+/** How the last update for a subject went, for the Progress view. Kept in
+ *  memory: it describes this run of the app, and a restart retries anyway. */
+export interface NotebookStatus { state: "updating" | "failed"; message?: string; at: string }
+const statuses = new Map<string, NotebookStatus>();
+export const notebookStatus = (subjectId: string): NotebookStatus | undefined => statuses.get(subjectId);
+
 /** Fold one conversation's unseen messages into its subject's notebook.
  *  Resolves true when the notebook was rewritten. */
 export async function updateNotebook(chatId: string, engine?: PiEngine): Promise<boolean> {
@@ -48,13 +54,29 @@ export async function updateNotebook(chatId: string, engine?: PiEngine): Promise
 	return true;
 }
 
-/** Start an update in the background after a turn; never throws. */
-export function kickNotebook(chatId: string): void {
+/**
+ * Start an update in the background after a turn; never throws. `engine`
+ * resolves the cheap-slot model from settings (the server layer's job: the
+ * agent layer cannot read settings). Until 2026-12-02 no engine was passed,
+ * so every update failed with "no configured model" and no notebook was
+ * ever written outside tests.
+ */
+export function kickNotebook(chatId: string, engine?: () => PiEngine | undefined): void {
 	const subjectId = stores.chatStore.getChat(chatId)?.subjectId;
 	if (!subjectId) return;
 	const run = (queues.get(subjectId) ?? Promise.resolve())
-		.then(() => updateNotebook(chatId))
-		.then(() => undefined, (err: unknown) => { console.error(`[notebook ${chatId}]`, err instanceof Error ? err.message : err); });
+		.then(async () => {
+			const resolved = notebookModelOverride.current ?? engine?.();
+			if (!resolved) throw new Error("no model is set for the cheap slot (Settings, Models), so the notebook cannot be updated");
+			statuses.set(subjectId, { state: "updating", at: new Date().toISOString() });
+			await updateNotebook(chatId, resolved);
+			statuses.delete(subjectId);
+		})
+		.then(() => undefined, (err: unknown) => {
+			const message = err instanceof Error ? err.message : String(err);
+			statuses.set(subjectId, { state: "failed", message: message.slice(0, 300), at: new Date().toISOString() });
+			console.error(`[notebook ${chatId}] update failed:`, message);
+		});
 	queues.set(subjectId, run);
 	void run.finally(() => { if (queues.get(subjectId) === run) queues.delete(subjectId); });
 }

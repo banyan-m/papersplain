@@ -4,6 +4,7 @@ import { serverExecute } from "../tool-execute.ts";
 import { findSection, paperOutline, readSection, searchPaper } from "../../core/paper-document.ts";
 import { chatPaperKey, paperKeyForFile, readManifest, setChatPaper } from "../subagents/paper-cache-store.ts";
 import { ensurePaperDocument } from "../subagents/paper-document.ts";
+import { kickPaperFormulas } from "../subagents/paper-formulas.ts";
 import { resolvePaperOrSourcePath } from "./paper-fetch.ts";
 
 /**
@@ -45,6 +46,8 @@ export function createPaperTextTool(ctx: { chatId: string }): AgentTool<typeof p
 			}
 			if (!key || !pdf) throw new Error("no paper is known for this conversation yet: call `paper` with `path` set to the PDF's file path (use `fetch_paper` first for a link)");
 			const { document, markdown, figures } = await ensurePaperDocument(pdf, key, signal);
+			// Formula cards for the paper, in the background (a no-op once prepared).
+			if (process.env.NODE_ENV !== "test") kickPaperFormulas(pdf, key, ctx.chatId);
 			if (search?.trim()) {
 				const hits = searchPaper(markdown, document, search);
 				if (hits.length === 0) return `"${search.trim()}" does not occur in the paper's text.`;

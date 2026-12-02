@@ -39,7 +39,7 @@ function Figure({ figure, pinned }: { figure: NonNullable<SectionCardDetails["fi
 					/* eslint-disable-next-line @next/next/no-img-element */
 					<img
 						src={`data:${image.mimeType};base64,${image.data}`}
-						alt={figure.caption ?? `Figure ${figure.number}`}
+						alt={figure.caption ?? `Figure ${figure.label ?? figure.number}`}
 						width={image.width}
 						height={image.height}
 						className={`mx-auto block h-auto w-auto max-w-full ${pinned ? "max-h-[70vh]" : "max-h-[55vh]"}`}

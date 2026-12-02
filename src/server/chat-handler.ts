@@ -66,6 +66,8 @@ import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.
 import { emit } from "../core/events.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
 import { kickNotebook } from "./notebook.ts";
+import { paperConverterModels } from "../agent/subagents/paper-document.ts";
+import { paperFormulaEngine } from "../agent/subagents/paper-formulas.ts";
 import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import {
@@ -162,6 +164,12 @@ setTurnRunner(async (chatId, input) => {
 	await res.arrayBuffer().catch(() => undefined);
 	return res.status;
 });
+// papersplainer: the paper converter may ask the cheap slot one question
+// about a text-layer paper's doubtful headings (paper-outline.ts).
+paperConverterModels.cheap = () => resolveEngine("demoBuilder");
+// …and the formula pass the `paper` tool starts after a first read.
+paperFormulaEngine.current = () => resolveEngine("demoBuilder");
+
 /** The settings-resolved engine for one role — BYOK (owner, 2026-09-22):
  *  the chain (role override → slot → NOTHING) may end empty, and undefined
  *  flows through to the per-need refusal gates (runner/extraction), read
@@ -910,7 +918,7 @@ export async function handleChatInput(
 				// papersplainer: fold this exchange into the subject's shared
 				// notebook, in the background (skipped under tests, like the
 				// compaction kick below: scripted chats are fixtures).
-				if (process.env.NODE_ENV !== "test" && (!requestCycle || requestCycle.dispatched)) kickNotebook(chatId);
+				if (process.env.NODE_ENV !== "test" && (!requestCycle || requestCycle.dispatched)) kickNotebook(chatId, () => resolveEngine("demoBuilder"));
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that
 				// persistTurn has landed the turn's messages, apply it against

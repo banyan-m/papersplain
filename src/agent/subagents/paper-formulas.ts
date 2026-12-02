@@ -6,7 +6,9 @@ import { providerEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture } from "../background-capture.ts";
 import { workerRequestStream } from "../worker-request-admission.ts";
 import { normalizeFormulaCard, type FormulaCardInput } from "../../core/formula.ts";
-import type { PaperFormulas } from "../../core/paper-cache.ts";
+import { FORMULAS_VERSION, type PaperFormulas } from "../../core/paper-cache.ts";
+import { countNumberedEquations } from "../../core/paper-cleanup.ts";
+import type { PaperSection } from "../../core/paper-document.ts";
 import { formulaLatexProblems } from "../formula-check.ts";
 import { FORMULA_LIBRARY, LIBRARY_NAME, libraryIndex } from "../formulas/library.ts";
 import { streamOnce } from "./visual-maker.ts";
@@ -33,6 +35,11 @@ import { readManifest, updateManifest } from "./paper-cache-store.ts";
  */
 
 export const MAX_PAPER_CARDS = 12;
+/** Across all passes over one paper. */
+export const MAX_TOTAL_CARDS = 20;
+export const MAX_FORMULA_PASSES = 4;
+const OPENING_CHARS = 30_000;
+const WINDOW_CHARS = 60_000;
 /** About 20k tokens of paper text: enough for the methods of most papers. */
 const MAX_PAPER_CHARS = 80_000;
 
@@ -59,8 +66,42 @@ const INSTRUCTIONS = [
 	"Every card needs at least one note and a plot. In JSON, write each LaTeX backslash as two backslashes.",
 ].join("\n");
 
+/**
+ * The parts of a paper the formula pass reads. A paper's equations are
+ * mostly in its methods, which in a long paper sit far past any fixed cut
+ * from the start (Michael's 92-page report, 2026-12-02: the methods began at
+ * character 76,500 of an 80,000-character cut, and one card came out). So:
+ * the opening, for what the paper is about and which library cards it uses,
+ * then every section that carries numbered equations, packed into windows.
+ * A paper with no numbered equations gets the single pass over its start.
+ * Pure — exported for tests.
+ */
+export function formulaWindows(markdown: string, sections: readonly PaperSection[]): string[] {
+	const withEquations = sections.filter((s) => countNumberedEquations(markdown.slice(s.start, s.end)) > 0);
+	if (withEquations.length === 0) return [markdown];
+	const windows: string[] = [];
+	const openingEnd = Math.min(markdown.length, OPENING_CHARS);
+	const opening = markdown.slice(0, openingEnd);
+	let current = "";
+	for (const section of withEquations) {
+		// What the opening already shows in full is not sent twice.
+		if (section.end <= openingEnd) continue;
+		const text = `## ${section.title}${section.page ? ` (p. ${section.page})` : ""}\n\n${markdown.slice(section.start, section.end).slice(0, WINDOW_CHARS)}`;
+		if (current && current.length + text.length > WINDOW_CHARS) { windows.push(current); current = ""; }
+		current += (current ? "\n\n" : "") + text;
+	}
+	if (current) windows.push(current);
+	const note = "[The paper's opening, for context. Its equations are in the sections that follow.]";
+	// The opening rides with the first window when both fit; else it goes alone.
+	if (windows.length > 0 && opening.length + windows[0]!.length <= MAX_PAPER_CHARS - 200) windows[0] = `${note}\n\n${opening}\n\n[The sections of the paper that carry numbered equations:]\n\n${windows[0]}`;
+	else windows.unshift(opening);
+	return windows.slice(0, MAX_FORMULA_PASSES);
+}
+
 export interface PaperFormulaPassOptions {
 	engine?: PiEngine;
+	/** Names of cards earlier passes over this paper already prepared. */
+	prepared?: readonly string[];
 	abortSignal?: AbortSignal;
 	chatId?: string;
 	onUsage?: (usage: Usage) => void;
@@ -132,7 +173,14 @@ export async function runPaperFormulaPass(paperText: string, opts: PaperFormulaP
 	const messages: Message[] = [
 		{
 			role: "user",
-			content: [`Library cards (name: title): ${libraryIndex(library)}`, "", "The paper:", "", text].join("\n"),
+			content: [
+				`Library cards (name: title): ${libraryIndex(library)}`,
+				...(opts.prepared && opts.prepared.length > 0 ? ["", `Cards already prepared from other parts of this paper (do not repeat them): ${opts.prepared.join(", ")}`] : []),
+				"",
+				"The paper:",
+				"",
+				text,
+			].join("\n"),
 			timestamp: Date.now(),
 		},
 	];
@@ -162,8 +210,9 @@ const passes = new Map<string, Promise<PaperFormulas | null>>();
  */
 export function ensurePaperFormulas(pdfPath: string, key: string, opts: PaperFormulaPassOptions & { engine: PiEngine | undefined }): Promise<PaperFormulas | null> {
 	const known = readManifest(key)?.formulas;
-	if (known) return Promise.resolve(known);
-	if (!opts.engine) return Promise.resolve(null);
+	// Cards from an older build's pass (the start of the paper only) are redone once.
+	if (known && known.version === FORMULAS_VERSION) return Promise.resolve(known);
+	if (!opts.engine) return Promise.resolve(known ?? null);
 	const running = passes.get(key);
 	if (running) return running;
 	const run = (async (): Promise<PaperFormulas | null> => {
@@ -171,8 +220,27 @@ export function ensurePaperFormulas(pdfPath: string, key: string, opts: PaperFor
 		// from OCR), else the PDF's own text layer.
 		const text = readPaperMarkdown(key) ?? (await pdfExtract(pdfPath, "all"));
 		if (text.trim() === "") return null; // a scanned PDF: nothing to read here
-		const { rejected, ...formulas } = await runPaperFormulaPass(text, opts);
-		if (rejected.length > 0) console.error(`[paper-formulas ${key}] dropped ${rejected.length} card(s):`, rejected.map((r) => `${r.name}: ${r.reason}`).join(" | "));
+		const windows = formulaWindows(text, readManifest(key)?.document?.sections ?? []);
+		const formulas: PaperFormulas = { library: [], cards: {}, createdAt: new Date().toISOString(), version: FORMULAS_VERSION, passes: 0 };
+		for (const window of windows) {
+			let result: PaperFormulaPassResult;
+			try {
+				result = await runPaperFormulaPass(window, { ...opts, prepared: Object.keys(formulas.cards) });
+			} catch (err) {
+				// The first pass failing leaves nothing to keep; a later one
+				// failing keeps what the earlier passes prepared.
+				if (formulas.passes === 0 || opts.abortSignal?.aborted) throw err;
+				console.error(`[paper-formulas ${key}] pass ${formulas.passes! + 1} of ${windows.length} failed:`, err instanceof Error ? err.message : err);
+				break;
+			}
+			formulas.passes = (formulas.passes ?? 0) + 1;
+			if (result.rejected.length > 0) console.error(`[paper-formulas ${key}] dropped ${result.rejected.length} card(s):`, result.rejected.map((r) => `${r.name}: ${r.reason}`).join(" | "));
+			formulas.library = [...new Set([...formulas.library, ...result.library])].slice(0, 12);
+			for (const [name, card] of Object.entries(result.cards)) {
+				if (Object.keys(formulas.cards).length >= MAX_TOTAL_CARDS) break;
+				if (!Object.hasOwn(formulas.cards, name)) formulas.cards[name] = card;
+			}
+		}
 		updateManifest(key, pdfPath, (manifest) => { manifest.formulas = formulas; });
 		return formulas;
 	})()
@@ -183,4 +251,21 @@ export function ensurePaperFormulas(pdfPath: string, key: string, opts: PaperFor
 		.finally(() => passes.delete(key));
 	passes.set(key, run);
 	return run;
+}
+
+/** Wired by the server layer: the cheap-slot engine for passes started
+ *  outside a job (the `paper` tool's first read). */
+export const paperFormulaEngine: { current?: () => PiEngine | undefined } = {};
+
+/**
+ * Start the formula pass in the background once a paper's text exists;
+ * never throws. Until 2026-12-02 the pass ran only when the guide happened
+ * to send the PDF to the `pdf` reader, so a paper read with `paper` alone
+ * got no cards, and cards from an older build were never redone.
+ */
+export function kickPaperFormulas(pdfPath: string, key: string, chatId?: string): void {
+	let engine: PiEngine | undefined;
+	try { engine = paperFormulaEngine.current?.(); } catch { engine = undefined; }
+	if (!engine) return;
+	void ensurePaperFormulas(pdfPath, key, { engine, chatId }).catch(() => null);
 }

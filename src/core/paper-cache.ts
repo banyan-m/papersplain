@@ -8,11 +8,15 @@
  */
 
 import type { FormulaCardInput } from "./formula.ts";
+import { captionOf, compareLabels } from "./paper-cleanup.ts";
 import type { PaperDocument } from "./paper-document.ts";
 
 export interface PaperFigure {
-	/** The figure's number as printed ("Figure 3" → 3). */
+	/** The figure's number as printed ("Figure 3" → 3); 0 when its printed
+	 *  id is not a plain number, in which case `label` carries it. */
 	number: number;
+	/** The printed id when it is not a plain number ("M.1", "A.12", "S3"). */
+	label?: string;
 	/** 1-based PDF page carrying the caption. */
 	page: number;
 	/** The caption's opening text. */
@@ -65,7 +69,15 @@ export interface PaperFormulas {
 	library: string[];
 	cards: Record<string, FormulaCardInput>;
 	createdAt: string;
+	/** FORMULAS_VERSION when prepared; an older result is prepared again. */
+	version?: number;
+	/** How many parts of the paper were read (model calls made). */
+	passes?: number;
 }
+
+/** 2: the pass reads every section with numbered equations, not only the
+ *  paper's first 80,000 characters. */
+export const FORMULAS_VERSION = 2;
 
 /** "name: title; …" for a paper's own prepared cards. */
 export function paperFormulaIndex(formulas: PaperFormulas | undefined): string {
@@ -84,42 +96,52 @@ export function isPaperKey(key: string): boolean {
 
 export interface FigureCaption {
 	number: number;
+	label?: string;
 	page: number;
 	caption: string;
 }
 
+/** A figure's or table's printed id: "3", "M.1". */
+export const printedId = (item: { number: number; label?: string }): string => item.label ?? String(item.number);
+
+/** The item a model's reference names: 3, "3", "Figure 3", "m.1", "Fig. S2". */
+export function findByPrintedId<T extends { number: number; label?: string }>(items: readonly T[], ref: string | number): T | undefined {
+	const wanted = String(ref).replace(/^(?:supplementary\s+|extended\s+data\s+)?(?:figure|fig\.?|table)\s*/i, "").replace(/[.:\s]+$/, "").trim().toLowerCase();
+	return items.find((item) => printedId(item).toLowerCase() === wanted);
+}
+
 /**
- * Find figure captions in a paper's page texts. A caption is a line that
- * STARTS with "Figure N" / "Fig. N" followed by a separator (".", ":", "|")
- * or the end of the label; in-text references ("as shown in Figure 2")
- * do not start a line and are skipped. The first caption for each number
- * wins. Supplementary figures ("Figure S1") are not included.
+ * Find figure (or table) captions in a paper's page texts. A caption is a
+ * line that STARTS with "Figure N" / "Fig. N" / "Table N" followed by a
+ * separator (".", ":", "|"); in-text references ("as shown in Figure 2") do
+ * not start a line and are skipped. The first caption for each id wins.
+ * Ids may carry a section prefix ("Figure M.1", "Table A.9", "Fig. S2").
  */
-export function findFigureCaptions(pages: readonly { page: number; text: string }[]): FigureCaption[] {
-	const found = new Map<number, FigureCaption>();
-	const start = /^(?:[#>*_\s]*)(?:Figure|Fig\.?|FIGURE|FIG\.?)\s*(\d{1,3})\s*(?:[.:|]|\*\*|__|—|–|-\s)\s*(.*)$/;
-	// Any new figure or table label (numbered or supplementary) ends a wrapped caption.
-	const nextLabel = /^(?:[#>*_\s]*)(?:Figure|Fig\.?|Table|FIGURE|FIG\.?|TABLE)\s*S?\d/;
+export function findCaptions(pages: readonly { page: number; text: string }[], kind: "figure" | "table"): FigureCaption[] {
+	const found = new Map<string, FigureCaption>();
 	for (const { page, text } of pages) {
 		const lines = text.split(/\r?\n/);
 		for (let i = 0; i < lines.length; i++) {
-			const m = start.exec(lines[i]!.trim());
-			if (!m) continue;
-			const number = Number(m[1]);
-			if (found.has(number)) continue;
-			// A caption often wraps: take following non-empty lines up to a blank one.
-			let caption = m[2]!.replace(/[*_]+/g, "").trim();
+			const m = captionOf(lines[i]!);
+			if (!m || m.kind !== kind || found.has(m.label)) continue;
+			// A caption often wraps: take following non-empty lines up to a blank
+			// one. (Text-layer conversions arrive with each caption already
+			// joined into one paragraph: core/paper-cleanup.ts.)
+			let caption = m.rest.replace(/[*_]+/g, "").trim();
 			for (let j = i + 1; j < lines.length && caption.length < 400; j++) {
 				const next = lines[j]!.trim();
-				if (!next || nextLabel.test(next)) break;
-				caption += ` ${next}`;
+				if (!next || captionOf(next)) break;
+				caption += ` ${next.replace(/[*_]+/g, "")}`;
 			}
 			caption = caption.replace(/\s+/g, " ").trim();
-			found.set(number, { number, page, caption: caption.length > 400 ? `${caption.slice(0, 397)}…` : caption });
+			const plain = /^\d+$/.test(m.label);
+			found.set(m.label, { number: plain ? Number(m.label) : 0, ...(plain ? {} : { label: m.label }), page, caption: caption.length > 400 ? `${caption.slice(0, 397)}…` : caption });
 		}
 	}
-	return [...found.values()].sort((a, b) => a.number - b.number);
+	return [...found.values()].sort((a, b) => compareLabels(printedId(a), printedId(b)));
 }
+
+export const findFigureCaptions = (pages: readonly { page: number; text: string }[]): FigureCaption[] => findCaptions(pages, "figure");
 
 const CONTEXT_BUDGET = 6000;
 

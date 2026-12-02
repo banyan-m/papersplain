@@ -161,6 +161,35 @@ describe("the Progress view", () => {
 		assert.match(topic, /found out what you know/);
 	});
 
+	it("lists what the app read from a paper: outline, figures, tables, formulas and what was tidied", () => {
+		const paper: NonNullable<SubjectProgress["paper"]> = {
+			converter: "pdf-text", pages: 92, chars: 346031,
+			sections: [{ n: 1, title: "1. Introduction", level: 1, page: 2, chars: 14000 }, { n: 2, title: "M.1.1. Cell Sequence Representation", level: 2, page: 20, chars: 12000 }],
+			figures: [{ id: "1", page: 3, cropped: true, caption: "Overview." }, { id: "M.1", page: 24, cropped: false, caption: "Framework." }],
+			tables: [{ id: "A.9", page: 66, stored: true, cropped: true, caption: "Pearson across settings." }, { id: "2", stored: false, cropped: false, caption: "Text only." }],
+			formulas: { library: ["z-score"], cards: [{ name: "eq-m-9", title: "Asymmetric loss" }], passes: 2 },
+			toyFiles: ["toy_raw_counts.h5ad"],
+			cleaned: { runningHeader: "A running title", headingsDemoted: 120, headingsPromoted: 19, figureLabelRuns: 59, tableCellRuns: 158 },
+		};
+		const html = renderToStaticMarkup(<SubjectProgressBody subject={{ id: "s", kind: "paper" }} progress={{ steps: null, practice: null, concepts: [], understanding: null, paper }} />);
+		assert.match(html, /What the app read/);
+		assert.match(html, /92 pages, from the PDF&#x27;s own text/);
+		assert.match(html, /2 sections/);
+		assert.match(html, /padding-left:14px[^>]*><span[^>]*>M\.1\.1\. Cell Sequence Representation/, "subsections are indented");
+		assert.match(html, /2 figures, 1 cut out, 1 shown as the whole page/);
+		assert.match(html, /Figure M\.1<\/span>.*whole page, p\. 24/s);
+		assert.match(html, /Table A\.9<\/span>.*image/s);
+		assert.match(html, /text only/);
+		assert.match(html, /1 formula card for this paper, 1 from the library, from 2 passes over the text/);
+		assert.match(html, /Asymmetric loss/);
+		assert.match(html, /120 false headings dropped, 19 subsection headings recovered/);
+		// Before the paper is read, and never for a topic.
+		const unread = renderToStaticMarkup(<SubjectProgressBody subject={{ id: "s", kind: "paper" }} progress={{ steps: null, practice: null, concepts: [], understanding: null }} />);
+		assert.match(unread, /Once the paper has been read/);
+		const topic = renderToStaticMarkup(<SubjectProgressBody subject={{ id: "s", kind: "topic" }} progress={{ steps: null, practice: null, concepts: [], understanding: null }} />);
+		assert.ok(!topic.includes("What the app read"));
+	});
+
 	it("the transcript marks each section start with one quiet line", () => {
 		const part = { type: "tool-outline", state: "output-available", toolCallId: "c", output: { sections: SECTIONS, current: 2 } };
 		const html = renderToStaticMarkup(<OutlineCard part={part} />);

@@ -16,7 +16,7 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 const { isNotebookEmpty, notebookText, NOTEBOOK_LIMITS, screenNotebook, transcriptForNotebook } = await import("../src/core/notebook.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { subjectStore } = await import("../src/store/subjects.ts");
-const { updateNotebook } = await import("../src/server/notebook.ts");
+const { kickNotebook, notebookStatus, updateNotebook } = await import("../src/server/notebook.ts");
 const { subjectProgress, subjectPromptAppendix } = await import("../src/server/subjects.ts");
 const { SubjectProgressBody } = await import("../components/subject-progress.tsx");
 
@@ -138,6 +138,33 @@ describe("keeping the notebook", () => {
 		const retry = scripted(JSON.stringify({ asked: ["The forward algorithm"] }));
 		assert.equal(await updateNotebook(chat.id, retry.engine), true);
 		assert.equal(retry.calls(), 1);
+	});
+
+	// The bug of 2026-12-02: the after-turn kick passed no model, so every
+	// update failed and no notebook was ever written outside these tests.
+	it("the after-turn kick resolves its model from the caller, and says so when there is none or it fails", async () => {
+		const subject = subjectStore.createSubject({ kind: "topic", title: "Suffix arrays" });
+		const chat = chatStore.createChat("Suffix arrays", "paper", "chat", subject.id);
+		subjectStore.setChat(subject.id, "chat", chat.id);
+		chatStore.saveMessages(chat.id, [user("how is a suffix array built?")]);
+		const until = async (done: () => boolean) => { for (let i = 0; i < 300 && !done(); i++) await new Promise((r) => setTimeout(r, 10)); };
+
+		kickNotebook(chat.id, () => undefined);
+		await until(() => notebookStatus(subject.id)?.state === "failed");
+		assert.equal(notebookStatus(subject.id)?.state, "failed");
+		assert.match(notebookStatus(subject.id)!.message!, /no model is set for the cheap slot/);
+		const failed = subjectProgress(subjectStore.getSubject(subject.id)!);
+		assert.deepEqual(failed.notebookStatus, { state: "failed", message: notebookStatus(subject.id)!.message });
+		const html = renderToStaticMarkup(<SubjectProgressBody subject={{ id: subject.id, kind: "topic" }} progress={failed} />);
+		assert.match(html, /data-testid="notebook-failed"[^>]*>Not updated after your last exchange: no model is set for the cheap slot/);
+
+		const good = scripted(JSON.stringify({ asked: ["How a suffix array is built"], next: "Construction" }));
+		kickNotebook(chat.id, () => good.engine);
+		await until(() => Boolean(subjectStore.getSubject(subject.id)?.notebook) && notebookStatus(subject.id) === undefined);
+		assert.equal(good.calls(), 1, "the engine the caller resolved is the one used");
+		assert.deepEqual(subjectStore.getSubject(subject.id)?.notebook?.asked, ["How a suffix array is built"]);
+		assert.equal(notebookStatus(subject.id), undefined, "a good update clears the failure");
+		assert.equal(subjectProgress(subjectStore.getSubject(subject.id)!).notebookStatus, undefined);
 	});
 
 	it("a conversation outside any subject is ignored", async () => {

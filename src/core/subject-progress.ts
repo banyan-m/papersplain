@@ -58,6 +58,27 @@ export interface SubjectProgress {
 	 *  understands, what is shaky, what he asked for. Null until the first
 	 *  exchange has been folded in. */
 	understanding?: { solid: string[]; shaky: string[]; asked: string[]; next?: string; updatedAt: string } | null;
+	/** Set while the notebook is being rewritten, or when the last rewrite
+	 *  failed (with the reason), so an empty Understanding explains itself. */
+	notebookStatus?: { state: "updating" | "failed"; message?: string };
+	/** What the app stored when it read the paper (paper subjects, once read). */
+	paper?: PaperReadSummary;
+}
+
+/** The app's own copy of a paper, as the Progress view lists it. */
+export interface PaperReadSummary {
+	converter: "mistral" | "pdf-text";
+	pages: number;
+	chars: number;
+	note?: string;
+	sections: { n: number; title: string; level: 1 | 2 | 3; page?: number; chars: number }[];
+	figures: { id: string; page: number; cropped: boolean; caption: string }[];
+	tables: { id: string; page?: number; stored: boolean; cropped: boolean; caption: string }[];
+	/** Null until the formula pass has run. */
+	formulas: { library: string[]; cards: { name: string; title: string }[]; passes?: number } | null;
+	toyFiles: string[];
+	/** Text-layer conversions: what the cleanup removed. */
+	cleaned?: { runningHeader?: string; headingsDemoted: number; headingsPromoted: number; figureLabelRuns: number; tableCellRuns: number };
 }
 
 interface ToolCallBlock { type: "toolCall"; id: string; name: string; arguments?: Record<string, unknown> }

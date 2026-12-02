@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { isSectionCardDetails, MAX_POINT_WORDS, normalizeSectionCard, type SectionCardDetails } from "../src/core/section-card.ts";
-import { forgetChatPaper, paperCacheDir, paperKeyForFile } from "../src/agent/subagents/paper-cache-store.ts";
+import { chatPaperKey, forgetChatPaper, paperCacheDir, paperKeyForFile, updateManifest } from "../src/agent/subagents/paper-cache-store.ts";
 import { paperConverterKeys } from "../src/agent/subagents/paper-document.ts";
 import { createPaperTextTool } from "../src/agent/tools/paper-text.ts";
 import { createSectionTool } from "../src/agent/tools/section-card.ts";
@@ -62,7 +62,10 @@ describe("the section tool", () => {
 		assert.match(details.figure?.caption ?? "", /^Figure 1\. Overview of the method/);
 		assert.ok(chatStore.getChat(chat.id)?.imageSnapshots?.[details.figure!.snapshotId], "the figure is saved with the chat");
 		assert.match(shown.content.map((c) => ("text" in c ? c.text : "")).join(""), /Do not restate it/);
-		const page = await tool.execute("s2", { ...base, figure: 2 });
+		// A figure that could not be cut out is shown as its page (every
+		// figure of this fixture is cut out now, so mark one as it would be).
+		updateManifest(chatPaperKey(chat.id)!, PDF, (m) => { delete m.figures!.find((f) => f.number === 2)!.cropped; });
+		const page = await tool.execute("s2", { ...base, figure: "2" });
 		assert.match(page.content.map((c) => ("text" in c ? c.text : "")).join(""), /page 3, which carries Figure 2 \(the whole page is shown/);
 		await assert.rejects(tool.execute("s3", { ...base, figure: 9 }), /there is no Figure 9; this paper's figures are: 1, 2, 3/);
 		const plain = await tool.execute("s4", base);

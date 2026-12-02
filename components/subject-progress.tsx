@@ -65,8 +65,15 @@ export function SubjectProgressBody({ subject, progress }: { subject: Pick<Subje
 							</div>
 						))}
 					</div>
+				) : progress.notebookStatus?.state === "updating" ? (
+					<Empty>Being written from your last exchange.</Empty>
 				) : (
 					<Empty>What you have shown you understand, and what is still shaky, appears here after your first exchange. It is written by the cheap model from your conversations and shared with all three modes.</Empty>
+				)}
+				{progress.notebookStatus?.state === "failed" && (
+					<p className="mt-3 text-sm text-destructive" data-testid="notebook-failed">
+						Not updated after your last exchange: {progress.notebookStatus.message ?? "the update failed"}. It is tried again after your next message.
+					</p>
 				)}
 			</Section>
 
@@ -151,7 +158,83 @@ export function SubjectProgressBody({ subject, progress }: { subject: Pick<Subje
 					<Empty>Ideas from these conversations are added to your map as you go, and listed here.</Empty>
 				)}
 			</Section>
+
+			{paper && <PaperRead paper={progress.paper} />}
 		</div>
+	);
+}
+
+const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+
+/** "What the app read": the app's own copy of the paper, so a poor
+ *  conversion can be seen here instead of in the data folder. */
+function PaperRead({ paper }: { paper: SubjectProgress["paper"] }) {
+	if (!paper) {
+		return (
+			<Section title="What the app read">
+				<Empty>Once the paper has been read, its sections, figures, tables and formulas as the app stored them are listed here.</Empty>
+			</Section>
+		);
+	}
+	const cropped = paper.figures.filter((f) => f.cropped).length;
+	const group = "mb-1.5 mt-4 text-xs font-semibold text-muted-foreground first:mt-0";
+	return (
+		<Section title="What the app read" aside={`${count(paper.pages, "page")}, ${paper.converter === "mistral" ? "Mistral OCR" : "from the PDF's own text"}`}>
+			<div data-testid="paper-read" className="text-sm">
+				{paper.note && <p className="mb-3 text-muted-foreground">{paper.note}</p>}
+				<p className={group}>{count(paper.sections.length, "section")}</p>
+				<ol className="flex flex-col gap-0.5" data-testid="paper-read-sections">
+					{paper.sections.map((s) => (
+						<li key={s.n} className="flex items-baseline justify-between gap-4" style={{ paddingLeft: `${(s.level - 1) * 14}px` }}>
+							<span className="min-w-0 truncate text-foreground">{s.title}</span>
+							<span className="shrink-0 text-xs text-muted-foreground">{s.page ? `p. ${s.page}` : ""}</span>
+						</li>
+					))}
+				</ol>
+				<p className={group}>{paper.figures.length > 0 ? `${count(paper.figures.length, "figure")}, ${cropped} cut out, ${paper.figures.length - cropped} shown as the whole page` : "No figures found"}</p>
+				{paper.figures.length > 0 && (
+					<ul className="flex flex-col gap-0.5" data-testid="paper-read-figures">
+						{paper.figures.map((f) => (
+							<li key={f.id} className="flex items-baseline gap-2">
+								<span className="shrink-0 text-foreground">Figure {f.id}</span>
+								<span className="min-w-0 flex-1 truncate text-muted-foreground">{f.caption}</span>
+								<span className="shrink-0 text-xs text-muted-foreground">{f.cropped ? "cut out" : "whole page"}, p. {f.page}</span>
+							</li>
+						))}
+					</ul>
+				)}
+				<p className={group}>{paper.tables.length > 0 ? count(paper.tables.length, "table") : "No tables found"}</p>
+				{paper.tables.length > 0 && (
+					<ul className="flex flex-col gap-0.5" data-testid="paper-read-tables">
+						{paper.tables.map((t) => (
+							<li key={t.id} className="flex items-baseline gap-2">
+								<span className="shrink-0 text-foreground">Table {t.id}</span>
+								<span className="min-w-0 flex-1 truncate text-muted-foreground">{t.caption}</span>
+								<span className="shrink-0 text-xs text-muted-foreground">{t.stored ? (t.cropped ? "image" : "whole page") : "text only"}{t.page ? `, p. ${t.page}` : ""}</span>
+							</li>
+						))}
+					</ul>
+				)}
+				<p className={group}>
+					{paper.formulas === null
+						? "Formula cards: not prepared yet"
+						: `${count(paper.formulas.cards.length, "formula card")} for this paper, ${paper.formulas.library.length} from the library${paper.formulas.passes ? `, from ${count(paper.formulas.passes, "pass", "passes")} over the text` : ""}`}
+				</p>
+				{paper.formulas && paper.formulas.cards.length > 0 && (
+					<ul className="flex flex-col gap-0.5" data-testid="paper-read-formulas">
+						{paper.formulas.cards.map((c) => <li key={c.name} className="truncate text-foreground">{c.title}</li>)}
+					</ul>
+				)}
+				{paper.toyFiles.length > 0 && <p className={group}>Example data: <span className="font-normal">{paper.toyFiles.join(", ")}</span></p>}
+				{paper.cleaned && (
+					<p className="mt-4 text-xs text-muted-foreground" data-testid="paper-read-cleaned">
+						Tidied while reading: {paper.cleaned.runningHeader ? "the running page header removed; " : ""}
+						{count(paper.cleaned.headingsDemoted, "false heading")} dropped, {count(paper.cleaned.headingsPromoted, "subsection heading")} recovered,
+						labels inside {count(paper.cleaned.figureLabelRuns, "figure block")} left out, {count(paper.cleaned.tableCellRuns, "table block")} joined.
+					</p>
+				)}
+			</div>
+		</Section>
 	);
 }
 

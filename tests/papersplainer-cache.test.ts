@@ -82,7 +82,7 @@ const file = (name: string, over: Partial<CheckedFile> = {}): CheckedFile => ({
 });
 
 describe("paper cache helpers", () => {
-	it("finds captions at line starts, skips in-text references and supplementary figures", () => {
+	it("finds captions at line starts, skips in-text references, and keeps prefixed ids as labels", () => {
 		const captions = findFigureCaptions([
 			{ page: 1, text: "As shown in Figure 2, accuracy rises.\nFigure 1 and Figure 2 together show it.\n\nFigure 1: Overview of the\npipeline in three steps.\n\nNext paragraph." },
 			{ page: 3, text: "**Fig. 2.** Accuracy by read length.\nFigure S1: Extra.\nFigure 1: A later repeat of the label." },
@@ -92,6 +92,8 @@ describe("paper cache helpers", () => {
 			{ number: 1, page: 1, caption: "Overview of the pipeline in three steps." },
 			{ number: 2, page: 3, caption: "Accuracy by read length." },
 			{ number: 3, page: 4, caption: "Runtime on four genomes" },
+			// Supplementary and section-prefixed figures are kept, after the plain ones.
+			{ number: 0, label: "S1", page: 3, caption: "Extra." },
 		]);
 		assert.deepEqual(findFigureCaptions([{ page: 1, text: "No figures here." }]), []);
 	});
