@@ -5,7 +5,7 @@ import { findSection, paperOutline, readSection, searchPaper } from "../../core/
 import { chatPaperKey, paperKeyForFile, readManifest, setChatPaper } from "../subagents/paper-cache-store.ts";
 import { ensurePaperDocument } from "../subagents/paper-document.ts";
 import { kickPaperFormulas } from "../subagents/paper-formulas.ts";
-import { kickModelStoryboard } from "../subagents/model-storyboard.ts";
+import { kickModelStoryboard, storyboardPending } from "../subagents/model-storyboard.ts";
 import { resolvePaperOrSourcePath } from "./paper-fetch.ts";
 
 /**
@@ -65,7 +65,7 @@ export function createPaperTextTool(ctx: { chatId: string }): AgentTool<typeof p
 				const head = `Section ${found.n}: ${found.title}${read.parts > 1 ? ` (part ${read.part} of ${read.parts}; ask for the next with part: ${Math.min(read.part + 1, read.parts)})` : ""}`;
 				return `${head}\n\n${read.text}`;
 			}
-			return [paperOutline(document, figures, readManifest(key)?.storyboard), document.note].filter(Boolean).join("\n\n");
+			return [paperOutline(document, figures, readManifest(key)?.storyboard, storyboardPending(key)), document.note].filter(Boolean).join("\n\n");
 		}),
 	};
 }

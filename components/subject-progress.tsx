@@ -225,6 +225,21 @@ function PaperRead({ paper }: { paper: SubjectProgress["paper"] }) {
 						{paper.formulas.cards.map((c) => <li key={c.name} className="truncate text-foreground">{c.title}</li>)}
 					</ul>
 				)}
+				<p className={group}>
+					{paper.breakdown === null
+						? "Animated breakdown: not prepared"
+						: `${count(paper.breakdown.parts.length, "part")} to animate — ${paper.breakdown.subject}`}
+				</p>
+				{paper.breakdown && (
+					<ul className="flex flex-col gap-0.5" data-testid="paper-read-breakdown">
+						{paper.breakdown.parts.map((p) => (
+							<li key={p.id} className="flex items-baseline gap-2">
+								<span className="min-w-0 flex-1 truncate text-foreground">{p.title}</span>
+								<span className={`shrink-0 text-xs ${p.state === "failed" ? "text-destructive" : "text-muted-foreground"}`}>{p.state === "failed" && p.error ? `failed: ${p.error}` : p.state}</span>
+							</li>
+						))}
+					</ul>
+				)}
 				{paper.toyFiles.length > 0 && <p className={group}>Example data: <span className="font-normal">{paper.toyFiles.join(", ")}</span></p>}
 				{paper.cleaned && (
 					<p className="mt-4 text-xs text-muted-foreground" data-testid="paper-read-cleaned">

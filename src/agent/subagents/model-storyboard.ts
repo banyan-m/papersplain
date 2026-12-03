@@ -100,6 +100,38 @@ export async function runStoryboardPass(text: string, context: string, opts: Sto
 
 const passes = new Map<string, Promise<PaperStoryboard | null>>();
 
+/** Whether a pass for this paper is running right now. */
+export const storyboardPending = (key: string): boolean => passes.has(key);
+
+/**
+ * The paper's storyboard, waiting for a pass that is already running.
+ *
+ * The pass starts when the paper is first read and takes the better part of
+ * a minute, but the guide is handed the paper's outline at once — so on a
+ * fresh paper the breakdown is never in that first outline. Rather than tell
+ * the guide this paper has no breakdown (which sent it back to the old
+ * figure-only walkthrough for good, 2026-12-03), the `animation` tool waits
+ * here for the pass that is already in flight.
+ */
+export async function awaitPaperStoryboard(pdfPath: string, key: string, timeoutMs = 90_000): Promise<PaperStoryboard | null> {
+	const known = readManifest(key)?.storyboard;
+	if (known?.version === STORYBOARD_VERSION) return known;
+	let engine: PiEngine | undefined;
+	try { engine = storyboardEngine.current?.(); } catch { engine = undefined; }
+	if (!engine) return known ?? null;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const expired = Symbol("timeout");
+	try {
+		const result = await Promise.race([
+			ensurePaperStoryboard(pdfPath, key, { engine }),
+			new Promise<typeof expired>((resolve) => { timer = setTimeout(() => resolve(expired), timeoutMs); }),
+		]);
+		return result === expired ? null : result;
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
 /**
  * The paper's storyboard, preparing it once if it is not in the cache. A
  * storyboard from an older build is prepared again.

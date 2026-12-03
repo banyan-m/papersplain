@@ -186,4 +186,28 @@ describe("the animation tool", () => {
 		updateManifest("dddddddddddddddd", "/tmp/q.pdf", () => {});
 		await assert.rejects(tools("chat-none").animation!.execute("c5", { part: "overview" }), /no animation breakdown.*use `manim`/s);
 	});
+
+	it("asks for the paper first when none has been read", async () => {
+		await assert.rejects(tools("chat-never-read").animation!.execute("c6", { part: "overview" }), /no paper has been read/);
+	});
+});
+
+// The breakdown is prepared in the background when the paper is first read,
+// so the guide's first `animation` call lands while that pass is still
+// running. Before this, the tool reported that the paper had no breakdown and
+// the guide fell back to the figure-only walkthrough for good (2026-12-03).
+describe("the outline while the breakdown is still being prepared", () => {
+	it("tells the guide one is coming and that the call will wait", () => {
+		const markdown = "# A paper\n\nText.";
+		const doc = describeDocument(markdown, "pdf-text", 1, "now");
+		const pending = paperOutline(doc, [], null, true);
+		assert.match(pending, /A breakdown of what this paper builds, part by part, is being prepared right now\. Ask for its first part with `animation` \("overview"\): the call waits for it\./);
+		// Once it exists, the list replaces the notice.
+		const ready = paperOutline(doc, [], normalizeStoryboard(reply(), "now"), true);
+		assert.ok(!ready.includes("being prepared right now"));
+		assert.match(ready, /broken into parts you can animate/);
+		// And a paper whose pass found nothing says neither.
+		const none = paperOutline(doc, [], null, false);
+		assert.ok(!none.includes("being prepared") && !none.includes("broken into parts"));
+	});
 });

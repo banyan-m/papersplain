@@ -169,6 +169,11 @@ describe("the Progress view", () => {
 			tables: [{ id: "A.9", page: 66, stored: true, cropped: true, caption: "Pearson across settings." }, { id: "2", stored: false, cropped: false, caption: "Text only." }],
 			formulas: { library: ["z-score"], cards: [{ name: "eq-m-9", title: "Asymmetric loss" }], passes: 2 },
 			toyFiles: ["toy_raw_counts.h5ad"],
+			breakdown: { subject: "CellGemma, a model that predicts a cell's residual response", parts: [
+				{ id: "overview", title: "The whole path", state: "ready" },
+				{ id: "gene-tokenizer", title: "One gene, one token", state: "rendering" },
+				{ id: "residual-head", title: "Predicting the residual", state: "failed", error: "the scene would not render" },
+			] },
 			cleaned: { runningHeader: "A running title", headingsDemoted: 120, headingsPromoted: 19, figureLabelRuns: 59, tableCellRuns: 158 },
 		};
 		const html = renderToStaticMarkup(<SubjectProgressBody subject={{ id: "s", kind: "paper" }} progress={{ steps: null, practice: null, concepts: [], understanding: null, paper }} />);
@@ -183,6 +188,10 @@ describe("the Progress view", () => {
 		assert.match(html, /1 formula card for this paper, 1 from the library, from 2 passes over the text/);
 		assert.match(html, /Asymmetric loss/);
 		assert.match(html, /120 false headings dropped, 19 subsection headings recovered/);
+		assert.match(html, /3 parts to animate — CellGemma, a model that predicts/);
+		assert.match(html, /The whole path<\/span><span[^>]*>ready/);
+		assert.match(html, /One gene, one token<\/span><span[^>]*>rendering/);
+		assert.match(html, /text-destructive[^>]*>failed: the scene would not render/);
 		// Before the paper is read, and never for a topic.
 		const unread = renderToStaticMarkup(<SubjectProgressBody subject={{ id: "s", kind: "paper" }} progress={{ steps: null, practice: null, concepts: [], understanding: null }} />);
 		assert.match(unread, /Once the paper has been read/);

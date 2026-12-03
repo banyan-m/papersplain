@@ -130,7 +130,7 @@ export function describeDocument(markdown: string, converter: PaperConverter, pa
 export interface OutlineFigure { number: number; label?: string; page: number; caption: string; cropped?: boolean }
 
 /** What an agent is shown first: the paper's parts, figures and tables. */
-export function paperOutline(doc: PaperDocument, figures: readonly OutlineFigure[], storyboard?: PaperStoryboard | null): string {
+export function paperOutline(doc: PaperDocument, figures: readonly OutlineFigure[], storyboard?: PaperStoryboard | null, breakdownPending = false): string {
 	const lines: string[] = [
 		`The paper's text (${doc.pages} pages, ${doc.chars.toLocaleString("en-US")} characters, converted ${doc.converter === "mistral" ? "with Mistral OCR" : "from the PDF's own text layer"}).`,
 		"",
@@ -145,6 +145,9 @@ export function paperOutline(doc: PaperDocument, figures: readonly OutlineFigure
 		const stored = doc.tables.some((t) => t.file);
 		lines.push("", stored ? "Tables (show one with `paper_figure`, table: its id; their cells are also in the section text):" : "Tables (they are inside the section text):");
 		for (const t of doc.tables) lines.push(`  Table ${printedId(t)}${t.page ? ` (p. ${t.page})` : ""}${t.file && !t.cropped ? ", shown as its whole page" : ""}: ${t.caption}`);
+	}
+	if (breakdownPending && !storyboard) {
+		lines.push("", "A breakdown of what this paper builds, part by part, is being prepared right now. Ask for its first part with `animation` (\"overview\"): the call waits for it.");
 	}
 	if (storyboard && storyboard.parts.length > 0) {
 		lines.push("", `How ${storyboard.subject} works, broken into parts you can animate (show one with \`animation\`, by its name):`);

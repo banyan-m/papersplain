@@ -77,6 +77,9 @@ export interface PaperReadSummary {
 	/** Null until the formula pass has run. */
 	formulas: { library: string[]; cards: { name: string; title: string }[]; passes?: number } | null;
 	toyFiles: string[];
+	/** The model broken into parts the walkthrough animates, with each
+	 *  part's render state. Null until the breakdown has been prepared. */
+	breakdown: { subject: string; parts: { id: string; title: string; state: "not started" | "rendering" | "ready" | "failed"; error?: string }[] } | null;
 	/** Text-layer conversions: what the cleanup removed. */
 	cleaned?: { runningHeader?: string; headingsDemoted: number; headingsPromoted: number; figureLabelRuns: number; tableCellRuns: number };
 }

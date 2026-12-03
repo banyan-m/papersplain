@@ -376,6 +376,15 @@ export function paperReadSummary(paperKey: string | undefined): PaperReadSummary
 			? { library: manifest.formulas.library, cards: Object.entries(manifest.formulas.cards).map(([name, card]) => ({ name, title: card.title })), ...(manifest.formulas.passes ? { passes: manifest.formulas.passes } : {}) }
 			: null,
 		toyFiles: (manifest.toy?.files ?? []).map((f) => f.name),
+		breakdown: manifest.storyboard
+			? {
+				subject: manifest.storyboard.subject,
+				parts: manifest.storyboard.parts.map((p) => {
+					const render = manifest.storyboard!.renders?.[p.id];
+					return { id: p.id, title: p.title, state: render?.state ?? "not started", ...(render?.error ? { error: render.error } : {}) };
+				}),
+			}
+			: null,
 		...(doc.cleanup ? { cleaned: { ...(doc.cleanup.runningHeader ? { runningHeader: doc.cleanup.runningHeader } : {}), headingsDemoted: doc.cleanup.headingsDemoted, headingsPromoted: doc.cleanup.headingsPromoted, figureLabelRuns: doc.cleanup.figureLabelRuns, tableCellRuns: doc.cleanup.tableCellRuns } } : {}),
 	};
 }

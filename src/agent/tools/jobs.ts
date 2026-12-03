@@ -1,5 +1,6 @@
 import { Type, type Static } from "typebox";
 import { animationBrief, findPart, renderStateOf, type StoryboardPart } from "../../core/model-storyboard.ts";
+import { awaitPaperStoryboard, storyboardPending } from "../subagents/model-storyboard.ts";
 import { chatPaperKey, readManifest } from "../subagents/paper-cache-store.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
@@ -252,11 +253,20 @@ export function renderJobTools(ctx: JobToolContext): Record<string, AgentTool<an
 			label: "animation",
 			description: ANIMATION_DESCRIPTION,
 			parameters: animationInputSchema,
-			execute: serverExecute("animation", animationInputSchema, ({ part }, { toolCallId }) => {
+			execute: serverExecute("animation", animationInputSchema, async ({ part }, { toolCallId }) => {
 				const key = chatPaperKey(ctx.chatId);
-				const storyboard = key ? readManifest(key)?.storyboard : null;
+				if (!key) throw new Error("no paper has been read in this conversation yet; call `paper` on it first");
+				// The breakdown is prepared in the background when the paper is
+				// first read, so the first call here usually arrives while that
+				// pass is still running: wait for it rather than report none.
+				const source = readManifest(key)?.source;
+				const storyboard = source ? await awaitPaperStoryboard(source, key) : readManifest(key)?.storyboard ?? null;
 				if (!storyboard || storyboard.parts.length === 0) {
-					throw new Error("this paper has no animation breakdown; use `manim` with your own brief instead");
+					throw new Error(
+						storyboardPending(key)
+							? "the paper's breakdown is still being prepared. Carry on teaching and call `animation` again in a moment."
+							: "this paper has no animation breakdown; use `manim` with your own brief instead",
+					);
 				}
 				const found = findPart(storyboard, part);
 				if (!found) throw new Error(`there is no part "${part}"; this paper's parts are: ${storyboard.parts.map((p: StoryboardPart) => p.id).join(", ")}`);
