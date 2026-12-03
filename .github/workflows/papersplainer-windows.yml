@@ -29,10 +29,27 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
           cache: npm
+      # One version per commit, the SAME on Mac and Windows: 0.7.<commits on
+      # the branch>. Before 2026-12-03 Windows used its own run number and Mac
+      # never stamped one at all, so the Mac app said 0.6.1 (LearnHarness's
+      # number) on every build and nobody could tell two downloads apart. The
+      # count only grows, so the Windows updater still sees each build as newer
+      # (0.7.12, the last run-number version, is far below the commit count).
+      - name: Work out this build's version
+        shell: bash
+        run: |
+          count=$(git rev-list --count HEAD)
+          echo "LH_BUILD_VERSION=0.7.${count}" >> "$GITHUB_ENV"
+          echo "LH_BUILD_COMMIT=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          echo "LH_BUILD_DATE=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
+          echo "LH_BUILD_REPO=${GITHUB_REPOSITORY}" >> "$GITHUB_ENV"
+          echo "Building version 0.7.${count} from ${GITHUB_SHA:0:7}"
       - run: npm ci
       - run: npm run plugins:setup
       - run: npm run build
@@ -40,11 +57,11 @@ jobs:
       - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
       - run: node scripts/smoke-server.mjs --electron
-      # Every build gets a higher version (0.7.<run number>) so installed
+      # Every build gets a higher version (LH_BUILD_VERSION, above) so installed
       # apps recognise it as an update. Only the packaged app's version
       # changes; package.json in the repo stays as it is.
       - name: Package (no publish)
-        run: npx electron-builder --win --x64 --publish never -c.extraMetadata.version="0.7.${GITHUB_RUN_NUMBER}"
+        run: npx electron-builder --win --x64 --publish never -c.extraMetadata.version="${LH_BUILD_VERSION}"
       - name: Save the installer
         uses: actions/upload-artifact@v7
         with:
@@ -99,7 +116,7 @@ jobs:
                 `version: ${version}`, "files:", `  - url: ${name}`, `    sha512: ${sha512}`, `    size: ${data.length}`,
                 `path: ${name}`, `sha512: ${sha512}`, `releaseDate: \x27${new Date().toISOString()}\x27`, "",
               ].join("\n"));
-            ' "$installer" "$name" "0.7.${GITHUB_RUN_NUMBER}"
+            ' "$installer" "$name" "${LH_BUILD_VERSION}"
           fi
           cat dist/latest.yml
           grep -q "$name" dist/latest.yml
@@ -120,5 +137,5 @@ jobs:
             esac
           done
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest-build" -f sha="$GITHUB_SHA" -F force=true >/dev/null
-          echo "Windows: version 0.7.${GITHUB_RUN_NUMBER}, built from $GITHUB_REF_NAME at ${GITHUB_SHA:0:7} on $(date -u +%Y-%m-%d)" > "Papersplainer-windows-x64-setup.exe.txt"
+          echo "Windows: version ${LH_BUILD_VERSION}, built from $GITHUB_REF_NAME at ${GITHUB_SHA:0:7} on $(date -u +%Y-%m-%d)" > "Papersplainer-windows-x64-setup.exe.txt"
           gh release upload latest-build "Papersplainer-windows-x64-setup.exe.txt" --clobber

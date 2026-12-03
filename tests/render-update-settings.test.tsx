@@ -80,7 +80,16 @@ afterEach(async () => {
 describe("version and contextual copy", () => {
 	it("build metadata comes from package.json and exposes only public version/homepage values", () => {
 		const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-		assert.deepEqual(nextConfig.env, { LH_VERSION: pkg.version, LH_HOMEPAGE: pkg.homepage });
+		// A local build (no packaging workflow) shows package.json's version and
+		// no build stamp. papersplainer adds the commit, day and repository the
+		// packaging workflows pass in: all three are public, none is a secret.
+		assert.deepEqual(nextConfig.env, {
+			LH_VERSION: process.env.LH_BUILD_VERSION || pkg.version,
+			LH_BUILD_COMMIT: process.env.LH_BUILD_COMMIT ?? "",
+			LH_BUILD_DATE: process.env.LH_BUILD_DATE ?? "",
+			LH_BUILD_REPO: process.env.LH_BUILD_REPO ?? "",
+			LH_HOMEPAGE: pkg.homepage,
+		});
 	});
 
 	it("never claims live/latest information and keeps updater errors generic", () => {

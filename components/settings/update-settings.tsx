@@ -13,6 +13,11 @@ export type UpdateState = {
 };
 
 export const APP_VERSION = process.env.LH_VERSION ?? "";
+/** papersplainer: which commit and day this build came from, when the
+ *  packaging workflow said so. Empty in a local build. */
+export const BUILD_COMMIT = process.env.LH_BUILD_COMMIT ?? "";
+const BUILD_DATE = process.env.LH_BUILD_DATE ?? "";
+const BUILD_REPO = process.env.LH_BUILD_REPO ?? "";
 const HOMEPAGE = process.env.LH_HOMEPAGE ?? "";
 export const MANUAL_UPDATE_HINT = "Checking downloads available updates. Downloaded updates install when you quit the app.";
 export const AUTO_UPDATE_HINT = "Check at startup and every 24 hours. Turning this off does not stop updates already in progress or ready to install.";
@@ -75,7 +80,10 @@ export function UpdateSettings({
 	const busy = state?.status === "checking" || state?.status === "downloading";
 	const status = state?.status === "downloaded" ? updateStatusText(state)
 		: failed || checkFailed ? UPDATE_ERROR : updateStatusText(state);
-	const releaseNotes = version && homepage ? `${homepage}/releases/tag/v${version}` : null;
+	// A packaged build links to the commit it was made from. The old link went
+	// to LearnHarness's release for v0.6.1, a different project's notes.
+	const releaseNotes = BUILD_COMMIT && BUILD_REPO ? `https://github.com/${BUILD_REPO}/commit/${BUILD_COMMIT}` : version && homepage ? `${homepage}/releases/tag/v${version}` : null;
+	const built = [BUILD_COMMIT, BUILD_DATE && `built ${BUILD_DATE}`].filter(Boolean).join(", ");
 	const check = () => {
 		setCheckFailed(false);
 		void window.lh?.checkForUpdates?.().catch(() => setCheckFailed(true));
@@ -84,13 +92,13 @@ export function UpdateSettings({
 	return (
 		<>
 			<SettingsRow
-				label={`Version ${version || "unknown"}`}
+				label={`Version ${version || "unknown"}${built ? ` (${built})` : ""}`}
 				testid="row-version"
 				hint={
 					<>
 						{status && <span className="block" role="status" data-testid="update-status">{status}</span>}
 						{active && <span className="block">{MANUAL_UPDATE_HINT}</span>}
-						{releaseNotes && <a href={releaseNotes} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-foreground hover:underline" data-testid="release-notes">Release notes</a>}
+						{releaseNotes && <a href={releaseNotes} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-foreground hover:underline" data-testid="release-notes">{BUILD_COMMIT ? "What is in this build" : "Release notes"}</a>}
 					</>
 				}
 			>

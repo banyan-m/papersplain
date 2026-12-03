@@ -28,6 +28,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
@@ -38,6 +40,21 @@ jobs:
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
+      # One version per commit, the SAME on Mac and Windows: 0.7.<commits on
+      # the branch>. Before 2026-12-03 Windows used its own run number and Mac
+      # never stamped one at all, so the Mac app said 0.6.1 (LearnHarness's
+      # number) on every build and nobody could tell two downloads apart. The
+      # count only grows, so the Windows updater still sees each build as newer
+      # (0.7.12, the last run-number version, is far below the commit count).
+      - name: Work out this build's version
+        shell: bash
+        run: |
+          count=$(git rev-list --count HEAD)
+          echo "LH_BUILD_VERSION=0.7.${count}" >> "$GITHUB_ENV"
+          echo "LH_BUILD_COMMIT=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          echo "LH_BUILD_DATE=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
+          echo "LH_BUILD_REPO=${GITHUB_REPOSITORY}" >> "$GITHUB_ENV"
+          echo "Building version 0.7.${count} from ${GITHUB_SHA:0:7}"
       - run: npm ci
       - run: npm run plugins:setup
       - run: npm run build
@@ -48,7 +65,7 @@ jobs:
       - name: Package (unsigned, no notarization, no publish)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npx electron-builder --mac --arm64 --publish never -c.mac.notarize=false
+        run: npx electron-builder --mac --arm64 --publish never -c.mac.notarize=false -c.extraMetadata.version="${LH_BUILD_VERSION}"
       - name: Save the app
         uses: actions/upload-artifact@v7
         with:
@@ -93,5 +110,5 @@ jobs:
             --title "Latest build" --notes "Newest installers, replaced by every successful build." || true
           gh release upload latest-build "Papersplainer-mac-arm64.dmg" --clobber
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest-build" -f sha="$GITHUB_SHA" -F force=true >/dev/null
-          echo "Mac (Apple silicon): built from $GITHUB_REF_NAME at ${GITHUB_SHA:0:7} on $(date -u +%Y-%m-%d)" > "Papersplainer-mac-arm64.dmg.txt"
+          echo "Mac (Apple silicon): version ${LH_BUILD_VERSION}, built from $GITHUB_REF_NAME at ${GITHUB_SHA:0:7} on $(date -u +%Y-%m-%d)" > "Papersplainer-mac-arm64.dmg.txt"
           gh release upload latest-build "Papersplainer-mac-arm64.dmg.txt" --clobber
