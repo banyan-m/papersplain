@@ -90,7 +90,9 @@ function withLabels(region: FractionBox, lines: readonly LayoutLine[], skip: (in
 		if (skip(index) || width(line.box) > width(region)) return;
 		const middle = (line.box.y0 + line.box.y1) / 2;
 		const beside = line.box.x1 >= region.x0 - 0.015 && line.box.x0 <= region.x1 + 0.015;
-		const inside = middle >= region.y0 - 0.02 && middle <= region.y1 + 0.005;
+		// Only labels within the drawing's own height: a line above it is the
+		// page's running header or the end of the paragraph before the figure.
+		const inside = middle >= region.y0 && middle <= region.y1 + 0.005;
 		if (beside && inside) out = union(out, line.box);
 	});
 	return out;
@@ -135,7 +137,18 @@ export function tableRegion(layout: PageLayout, label: string): FractionBox | nu
 	const below = layout.lines.filter((l, i) => i > caption.last && l.box.y0 >= caption.box.y1 - 0.002 && l.box.y1 <= floor).sort((a, b) => a.box.y0 - b.box.y0);
 	if (below.length === 0) return null;
 	// Horizontal rules under the caption: a ruled table ends at its last one.
-	const rules = layout.drawings.filter((d) => usable(d) && height(d) < 0.004 && width(d) > 0.15 && d.y0 >= caption.box.y1 - 0.002 && d.y1 <= floor).sort((a, b) => a.y0 - b.y0);
+	// Only the run of rules that belongs to this table — the page's own footer
+	// rule is also a wide thin line, far below it, and taking that one returned
+	// the whole page (seen on a real 92-page report, 2026-12-02).
+	const all = layout.drawings.filter((d) => usable(d) && height(d) < 0.004 && width(d) > 0.15 && d.y0 >= caption.box.y1 - 0.002 && d.y1 <= floor).sort((a, b) => a.y0 - b.y0);
+	const rules: FractionBox[] = [];
+	for (const rule of all) {
+		const from = rules.at(-1)?.y1 ?? caption.box.y1;
+		// The first rule sits just under the caption; later ones follow the
+		// rows above them, never a third of a page apart.
+		if (rule.y0 - from > (rules.length === 0 ? 0.08 : 0.35)) break;
+		rules.push(rule);
+	}
 	let bottom: number;
 	if (rules.length >= 2) bottom = rules.at(-1)!.y1;
 	else {
