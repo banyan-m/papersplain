@@ -1,4 +1,6 @@
 import { Type, type Static } from "typebox";
+import { animationBrief, findPart, renderStateOf, type StoryboardPart } from "../../core/model-storyboard.ts";
+import { chatPaperKey, readManifest } from "../subagents/paper-cache-store.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import type { JobRecord } from "../../core/contracts.ts";
@@ -77,6 +79,12 @@ export const pdfInputSchema = Type.Object({
 	}),
 });
 
+export const animationInputSchema = Type.Object({
+	part: Type.Union([Type.String({ minLength: 1, maxLength: 40 }), Type.Integer({ minimum: 1 })], {
+		description: "Which part of the paper's machinery to animate: its name from the outline's breakdown (\"overview\", \"gene-tokenizer\"), or its number in that list.",
+	}),
+});
+
 export const manimInputSchema = Type.Object({
 	title: Type.String({ description: "Short title for the animation card, e.g. 'Filling the Smith-Waterman matrix'." }),
 	brief: Type.String({
@@ -139,6 +147,16 @@ const TOY_DATA_DESCRIPTION =
 	"consumes data files: it lets you show the learner the form the data comes in and follow a record through the method. " +
 	"The files are illustrative, never the study's real data. They are kept with the paper, so a later session reuses them, " +
 	"and the visual, manim and demo makers then receive them automatically. ASYNC and fire-and-forget.";
+const ANIMATION_DESCRIPTION =
+	"Show the learner ONE part of the paper's machinery as an animation, from the breakdown in the paper's outline. " +
+	"The brief is already written: pass only which part. Use it as the opening of the section that explains that part — " +
+	"the animation IS the explanation of how the data moves, and your section card then says what it means. " +
+	"ASYNC and fire-and-forget: it resolves immediately and the animation arrives later as a new message. " +
+	"A part already rendered for this paper comes back in seconds; a fresh one takes a minute or more, so dispatch the NEXT " +
+	"part as soon as you begin presenting the current one, and it will be waiting.";
+const ANIMATION_ACK =
+	"The animation arrives as a new message and is shown to the learner. Continue teaching meanwhile: never wait or say you are waiting. " +
+	"When it arrives, say in one line what to watch in it.";
 const MANIM_DESCRIPTION =
 	"Dispatch a background sub-agent that writes ONE short Manim animation, renders it, LOOKS at sampled frames, and revises " +
 	"until it is correct. Use it when the idea unfolds over TIME: an algorithm stepping through data, a pipeline stage by " +
@@ -229,6 +247,24 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
  *  only the paper guide registers these. */
 export function renderJobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 	return {
+		animation: {
+			name: "animation",
+			label: "animation",
+			description: ANIMATION_DESCRIPTION,
+			parameters: animationInputSchema,
+			execute: serverExecute("animation", animationInputSchema, ({ part }, { toolCallId }) => {
+				const key = chatPaperKey(ctx.chatId);
+				const storyboard = key ? readManifest(key)?.storyboard : null;
+				if (!storyboard || storyboard.parts.length === 0) {
+					throw new Error("this paper has no animation breakdown; use `manim` with your own brief instead");
+				}
+				const found = findPart(storyboard, part);
+				if (!found) throw new Error(`there is no part "${part}"; this paper's parts are: ${storyboard.parts.map((p: StoryboardPart) => p.id).join(", ")}`);
+				const failed = renderStateOf(storyboard, found.id);
+				if (failed?.state === "failed") throw new Error(`"${found.id}" could not be animated (${failed.error ?? "the render failed"}); explain it without the animation, or use \`manim\` with your own brief`);
+				return dispatch(ctx, "manim", toolCallId, ANIMATION_ACK, { title: found.title, brief: animationBrief(storyboard, found), part: found.id });
+			}),
+		},
 		manim: {
 			name: "manim",
 			label: "manim",
@@ -253,4 +289,6 @@ export type PdfInput = Static<typeof pdfInputSchema>;
 export type ManimInput = Static<typeof manimInputSchema>;
 export type ToyDataInput = Static<typeof toyDataInputSchema>;
 /** Any job tool's dispatch-time input. */
-export type JobInput = ResearchInput | DemoInput | VisualInput | PdfInput | ManimInput | ToyDataInput;
+/** A `manim` job that renders one storyboard part, filed in the paper's cache. */
+export type AnimationInput = ManimInput & { part: string };
+export type JobInput = ResearchInput | DemoInput | VisualInput | PdfInput | ManimInput | AnimationInput | ToyDataInput;

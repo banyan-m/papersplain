@@ -5,6 +5,7 @@ import { findSection, paperOutline, readSection, searchPaper } from "../../core/
 import { chatPaperKey, paperKeyForFile, readManifest, setChatPaper } from "../subagents/paper-cache-store.ts";
 import { ensurePaperDocument } from "../subagents/paper-document.ts";
 import { kickPaperFormulas } from "../subagents/paper-formulas.ts";
+import { kickModelStoryboard } from "../subagents/model-storyboard.ts";
 import { resolvePaperOrSourcePath } from "./paper-fetch.ts";
 
 /**
@@ -47,7 +48,11 @@ export function createPaperTextTool(ctx: { chatId: string }): AgentTool<typeof p
 			if (!key || !pdf) throw new Error("no paper is known for this conversation yet: call `paper` with `path` set to the PDF's file path (use `fetch_paper` first for a link)");
 			const { document, markdown, figures } = await ensurePaperDocument(pdf, key, signal);
 			// Formula cards for the paper, in the background (a no-op once prepared).
-			if (process.env.NODE_ENV !== "test") kickPaperFormulas(pdf, key, ctx.chatId);
+			if (process.env.NODE_ENV !== "test") {
+				kickPaperFormulas(pdf, key, ctx.chatId);
+				// …and the breakdown the walkthrough animates (model-storyboard.ts).
+				kickModelStoryboard(pdf, key, ctx.chatId);
+			}
 			if (search?.trim()) {
 				const hits = searchPaper(markdown, document, search);
 				if (hits.length === 0) return `"${search.trim()}" does not occur in the paper's text.`;
@@ -60,7 +65,7 @@ export function createPaperTextTool(ctx: { chatId: string }): AgentTool<typeof p
 				const head = `Section ${found.n}: ${found.title}${read.parts > 1 ? ` (part ${read.part} of ${read.parts}; ask for the next with part: ${Math.min(read.part + 1, read.parts)})` : ""}`;
 				return `${head}\n\n${read.text}`;
 			}
-			return [paperOutline(document, figures), document.note].filter(Boolean).join("\n\n");
+			return [paperOutline(document, figures, readManifest(key)?.storyboard), document.note].filter(Boolean).join("\n\n");
 		}),
 	};
 }

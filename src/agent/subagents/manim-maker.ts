@@ -94,7 +94,28 @@ Scene requirements:
 - A scene that imports other modules, opens other files, or touches Python internals (getattr, eval, dunder
   attributes) is rejected before it runs; the error lists the lines to change.
 - Length: aim for 10 to 40 seconds. Use self.wait() so each step can be read.
-- Dark default background, large text (font_size 28 or more for labels), at most two accent colors.
+- Dark default background, large text (font_size 28 or more for labels).
+
+House style — the idiom of a 3Blue1Brown explainer. Follow it unless the brief says otherwise:
+- ONE QUANTITY, ONE COLOUR, for the whole animation. Pick a colour per thing the data becomes (the input
+  profile BLUE, the thing the model predicts YELLOW, a discarded part GREY) and never reuse a colour for
+  something else. Keep a small palette: two accent colours plus white text and grey for what is inactive.
+- THINGS MORPH, THEY DO NOT CUT. When a vector becomes a sequence, or a matrix becomes a number, use
+  Transform or ReplacementTransform on the SAME mobject so the learner's eye follows it. Reach for
+  FadeOut only when something genuinely leaves the story.
+- ONE BEAT AT A TIME. Each step in the brief is one animation followed by self.wait(1) or more. Never
+  play two unrelated changes at once; simultaneous play() is for parts of a SINGLE movement.
+- LABELS PERSIST. Put a label beside the object it names with next_to and move them together in a VGroup.
+  A label that flashes and vanishes teaches nothing. Keep a small title in a corner (to_corner(UL)) for
+  the whole clip.
+- THE FRAME IS BUILT, THEN FILLED. Place the empty structure first — boxes, axes, the row of slots — then
+  move data into it. The learner should always know where a thing is going before it goes there.
+- SHOW SHAPE, NOT SCALE. For a real size, draw a handful of elements and label the count ("1,000 genes")
+  or use a brace. Never draw a thousand of anything.
+- EMPHASIS WITHOUT CUTTING. Indicate, Circumscribe, Flash or a colour change to draw the eye. The camera
+  stays still.
+- FINISH ON THE ANSWER. The last thing on screen is the thing the learner should remember, alone or
+  nearly alone, held for at least two seconds.
 - Keep everything inside the frame (about 14 units wide by 8 high). Nothing may overlap unless intended.
 - One idea, fewest elements. Animate only what the brief specifies; never invent data or steps.
 ${latex

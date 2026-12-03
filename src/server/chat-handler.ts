@@ -68,6 +68,7 @@ import { settledTurnResponse } from "./turn-runs.ts";
 import { kickNotebook } from "./notebook.ts";
 import { paperConverterModels } from "../agent/subagents/paper-document.ts";
 import { paperFormulaEngine } from "../agent/subagents/paper-formulas.ts";
+import { storyboardEngine } from "../agent/subagents/model-storyboard.ts";
 import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import {
@@ -169,6 +170,8 @@ setTurnRunner(async (chatId, input) => {
 paperConverterModels.cheap = () => resolveEngine("demoBuilder");
 // …and the formula pass the `paper` tool starts after a first read.
 paperFormulaEngine.current = () => resolveEngine("demoBuilder");
+// …and the model storyboard the walkthrough animates.
+storyboardEngine.current = () => resolveEngine("demoBuilder");
 
 /** The settings-resolved engine for one role — BYOK (owner, 2026-09-22):
  *  the chain (role override → slot → NOTHING) may end empty, and undefined

@@ -28,7 +28,8 @@ import {
 import { toyDataContext } from "../../core/paper-cache.ts";
 import { runToyDataMaker } from "./toy-data-maker.ts";
 import { ensurePaperFormulas } from "./paper-formulas.ts";
-import { chatCacheKey, chatPaperKey, chatToyData, paperKeyForFile, readManifest, setChatPaper, toyDir, updateManifest } from "./paper-cache-store.ts";
+import type { StoryboardRender } from "../../core/model-storyboard.ts";
+import { animationsDir, chatCacheKey, chatPaperKey, chatToyData, paperKeyForFile, readManifest, setChatPaper, toyDir, updateManifest } from "./paper-cache-store.ts";
 import { ensurePaperDocument } from "./paper-document.ts";
 import { resolvePaperOrSourcePath } from "../tools/paper-fetch.ts";
 import { runManimMaker } from "./manim-maker.ts";
@@ -551,8 +552,37 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const hasData = (chatToyData(job.chatId)?.files.length ?? 0) > 0;
 		const brief = withPaperData(job.chatId, typeof input?.brief === "string" ? input.brief : "", "The scene can read each of these files from data/<name>.");
 
+		// papersplainer: a storyboard part is kept with the paper, not with the
+		// conversation, so a second conversation on the same paper — or the same
+		// one revisiting a section — shows it without rendering again.
+		const part = typeof input?.part === "string" && input.part ? input.part : undefined;
+		const paperKey = part ? chatPaperKey(job.chatId) : undefined;
+		const cached = paperKey ? readManifest(paperKey)?.storyboard?.renders?.[part!] : undefined;
+		const markRender = (state: StoryboardRender): void => {
+			if (!paperKey || !part) return;
+			const source = readManifest(paperKey)?.source ?? "";
+			updateManifest(paperKey, source, (manifest) => {
+				if (!manifest.storyboard) return;
+				manifest.storyboard.renders = { ...manifest.storyboard.renders, [part]: state };
+			});
+		};
+
+		if (paperKey && part && cached?.state === "ready" && cached.file) {
+			const stored = path.join(animationsDir(paperKey), cached.file);
+			try {
+				await fs.mkdir(chatRendersDir(job.chatId), { recursive: true });
+				await fs.copyFile(stored, path.join(chatRendersDir(job.chatId), `${job.id}.mp4`));
+				await finishJob(jobId, { title, file: `${job.id}.mp4`, ...(cached.durationSec ? { durationSec: cached.durationSec } : {}), notes: "Prepared earlier for this paper." });
+				return;
+			} catch {
+				// The file went missing with the cache folder: render it again.
+				markRender({ state: "rendering", at: new Date().toISOString() });
+			}
+		}
+
 		try {
 			jobStore.updateJob(jobId, { activity: "preparing animation" });
+			if (part) markRender({ state: "rendering", at: new Date().toISOString() });
 			const result = await runManimMaker(
 				{ title, brief },
 				{
@@ -566,10 +596,26 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				},
 			);
 			if (!result.file && stillRunning(jobId)) jobStore.updateJob(jobId, { error: result.notes ?? "animation failed" });
+			if (part && paperKey) {
+				if (result.file) {
+					const file = `${part}.mp4`;
+					try {
+						await fs.mkdir(animationsDir(paperKey), { recursive: true });
+						await fs.copyFile(path.join(chatRendersDir(job.chatId), result.file), path.join(animationsDir(paperKey), file));
+						markRender({ state: "ready", file, ...(result.durationSec ? { durationSec: result.durationSec } : {}), at: new Date().toISOString() });
+					} catch (err) {
+						markRender({ state: "ready", at: new Date().toISOString() });
+						console.error(`[animation ${paperKey}/${part}] could not be filed with the paper:`, err instanceof Error ? err.message : err);
+					}
+				} else {
+					markRender({ state: "failed", error: (result.notes ?? "the render failed").slice(0, 200), at: new Date().toISOString() });
+				}
+			}
 			await finishJob(jobId, result);
 		} catch (err) {
 			if (loop.abortSignal.aborted) return;
 			const reason = err instanceof Error ? err.message : String(err);
+			if (part) markRender({ state: "failed", error: reason.slice(0, 200), at: new Date().toISOString() });
 			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
 			await finishJob(jobId, { title, file: "", notes: `FAILED: ${reason}` });
 		}

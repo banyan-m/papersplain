@@ -9,6 +9,7 @@
  */
 
 import type { CleanupReport } from "./paper-cleanup.ts";
+import type { PaperStoryboard } from "./model-storyboard.ts";
 import { findCaptions, findFigureCaptions, printedId, type FigureCaption } from "./paper-cache.ts";
 
 export type PaperConverter = "mistral" | "pdf-text";
@@ -129,7 +130,7 @@ export function describeDocument(markdown: string, converter: PaperConverter, pa
 export interface OutlineFigure { number: number; label?: string; page: number; caption: string; cropped?: boolean }
 
 /** What an agent is shown first: the paper's parts, figures and tables. */
-export function paperOutline(doc: PaperDocument, figures: readonly OutlineFigure[]): string {
+export function paperOutline(doc: PaperDocument, figures: readonly OutlineFigure[], storyboard?: PaperStoryboard | null): string {
 	const lines: string[] = [
 		`The paper's text (${doc.pages} pages, ${doc.chars.toLocaleString("en-US")} characters, converted ${doc.converter === "mistral" ? "with Mistral OCR" : "from the PDF's own text layer"}).`,
 		"",
@@ -145,6 +146,14 @@ export function paperOutline(doc: PaperDocument, figures: readonly OutlineFigure
 		lines.push("", stored ? "Tables (show one with `paper_figure`, table: its id; their cells are also in the section text):" : "Tables (they are inside the section text):");
 		for (const t of doc.tables) lines.push(`  Table ${printedId(t)}${t.page ? ` (p. ${t.page})` : ""}${t.file && !t.cropped ? ", shown as its whole page" : ""}: ${t.caption}`);
 	}
+	if (storyboard && storyboard.parts.length > 0) {
+		lines.push("", `How ${storyboard.subject} works, broken into parts you can animate (show one with \`animation\`, by its name):`);
+		for (const part of storyboard.parts) {
+			const where = [part.section ? `section ${part.section}` : "", part.figure ? `Figure ${part.figure}` : ""].filter(Boolean).join(", ");
+			lines.push(`  ${part.id} — ${part.title}${where ? ` (${where})` : ""}: ${part.summary}`);
+		}
+	}
+
 	return lines.join("\n");
 }
 

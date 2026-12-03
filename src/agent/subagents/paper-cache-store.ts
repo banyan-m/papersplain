@@ -28,6 +28,8 @@ export function paperCacheDir(key: string): string {
 }
 export const figuresDir = (key: string): string => path.join(paperCacheDir(key), "figures");
 export const toyDir = (key: string): string => path.join(paperCacheDir(key), "toy");
+/** Storyboard animations, shared by every conversation on this paper. */
+export const animationsDir = (key: string): string => path.join(paperCacheDir(key), "animations");
 
 export async function paperKeyForFile(pdfPath: string): Promise<string> {
 	const hash = createHash("sha256");

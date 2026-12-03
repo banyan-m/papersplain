@@ -9,6 +9,7 @@
 
 import type { FormulaCardInput } from "./formula.ts";
 import { captionOf, compareLabels } from "./paper-cleanup.ts";
+import type { PaperStoryboard } from "./model-storyboard.ts";
 import type { PaperDocument } from "./paper-document.ts";
 
 export interface PaperFigure {
@@ -58,6 +59,8 @@ export interface PaperManifest {
 	toy?: ToyData;
 	/** Absent until the formula pass has run for this paper. */
 	formulas?: PaperFormulas;
+	/** The model broken into parts an animation can follow (core/model-storyboard.ts). */
+	storyboard?: PaperStoryboard;
 	/** Absent until the paper has been converted to Markdown (paper.md beside
 	 *  this manifest). core/paper-document.ts. */
 	document?: PaperDocument;

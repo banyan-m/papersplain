@@ -261,6 +261,11 @@ export interface ManimToolInput {
 	title: string;
 	/** Precise brief for ONE short animation: what moves, in what order, with which labels. */
 	brief: string;
+	/** papersplainer: the storyboard part this renders (core/model-storyboard.ts).
+	 *  Set by the `animation` tool. A part already rendered for this paper is
+	 *  copied from the paper's cache instead of being rendered again, and a
+	 *  fresh render is filed there for later conversations. */
+	part?: string;
 }
 
 export interface ManimResult {

@@ -305,7 +305,7 @@ function subjectAppendixBase(chatId: string): string | undefined {
 		}
 		// The converted paper's outline, so no conversation has to ask for it.
 		const manifest = subject.paperKey ? readManifest(subject.paperKey) : null;
-		if (manifest?.document) lines.push("The paper has already been converted to text. Its outline:", "", paperOutline(manifest.document, manifest.figures ?? []), "");
+		if (manifest?.document) lines.push("The paper has already been converted to text. Its outline:", "", paperOutline(manifest.document, manifest.figures ?? [], manifest.storyboard), "");
 		// Formula cards prepared for the paper in the background (the
 		// per-paper pass). Absent until it has finished.
 		if (mode !== "practice") {
