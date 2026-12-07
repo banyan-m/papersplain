@@ -53,7 +53,7 @@ const INSTRUCTIONS = [
 	"  title: what the learner sees above the animation, at most 90 characters.",
 	"  summary: one plain sentence saying what this part is for.",
 	"  input: what enters it, with the paper's own notation, names and shapes.",
-	"  steps: 2 to 6 beats, in order, each one thing that happens to the data. Concrete: say what is compared, sorted, multiplied, dropped or concatenated, and what changes shape.",
+	"  steps: 2 to 6 beats, in order. Each beat is one MOVEMENT of the data that an animation can show: name the thing on screen, what it starts as, and what it becomes. Write \"the 12 expression values, as bars, slide into rank order, tallest first\" or \"each ranked gene becomes one word token, and the tokens line up as a sentence\"; never \"the data is processed\" or \"the encoder encodes the input\". Say what is compared, sorted, multiplied, dropped or joined, and what changes shape.",
 	"  output: what leaves it, again in the paper's notation.",
 	"  section: the number of the paper section that describes this part, from the section list you are given. Omit when no one section covers it.",
 	'  figure: the printed id of the paper\'s own figure for this part ("1", "M.1"), from the figure list. Omit when none shows it.',

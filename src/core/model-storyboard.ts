@@ -18,7 +18,8 @@
  */
 
 /** Bump when the pass changes enough that stored storyboards should be redone. */
-export const STORYBOARD_VERSION = 1;
+/** 2 (2026-12-07): beats written as movements of the data, for the kit-based animations. */
+export const STORYBOARD_VERSION = 2;
 
 export const MAX_PARTS = 8;
 export const MIN_PARTS = 2;
@@ -138,12 +139,13 @@ export function animationBrief(storyboard: PaperStoryboard, part: StoryboardPart
 		"",
 		`Data that enters: ${part.input}`,
 		"",
-		"What happens to it, in this order (one beat of the animation each):",
+		"What happens to it, in this order (one movement of the animation each):",
 		...part.steps.map((step, i) => `${i + 1}. ${step}`),
 		"",
 		`Data that leaves: ${part.output}`,
 		"",
 		"Follow one concrete example all the way through, small enough to read: a handful of elements, not the paper's full dimensions. Keep the paper's own names for things. Where the paper gives a real size, show it as a label on the object rather than drawing every element.",
+		"Show each step as the data itself moving and changing shape, not as a box of text; words go in a one-line caption.",
 	];
 	if (part.id === "overview") {
 		lines.push("", "This is the overview: show the whole path end to end, each part as a labelled block the data passes through, so the later animations can open one block each. Do not go inside any single block here.");

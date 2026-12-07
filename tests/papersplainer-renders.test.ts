@@ -17,7 +17,7 @@ import { after, describe, it } from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../src/agent/models.ts";
-import { createManimRenderer, runManimMaker, sceneProblem, type ManimRender, type ManimRenderer } from "../src/agent/subagents/manim-maker.ts";
+import { createManimRenderer, manimMakerInstructions, motionLine, motionProblem, parseClipReview, runManimMaker, sceneProblem, type ClipMotion, type ManimRender, type ManimRenderer } from "../src/agent/subagents/manim-maker.ts";
 import { createMoleculeTool, moleculeInputProblem } from "../src/agent/tools/molecule.ts";
 import { safeFetchOverride } from "../src/agent/tools/safe-fetch.ts";
 import { chatRendersDir, micromambaAssetName, needsCondaBase, runProcess, scrubbedEnv, trimEnv, uvAssetName } from "../src/agent/subagents/render-env.ts";
@@ -51,7 +51,7 @@ function png(): Buffer {
 	return canvas.toBuffer("image/png");
 }
 
-function fakeRenderer(opts: { failures?: number; unavailable?: string } = {}): ManimRenderer & { renders: Array<{ code: string; quality: string }> } {
+function fakeRenderer(opts: { failures?: number; unavailable?: string; motion?: (renderIndex: number) => ClipMotion | undefined } = {}): ManimRenderer & { renders: Array<{ code: string; quality: string }> } {
 	const video = path.join(tmp, "fake.mp4");
 	fs.writeFileSync(video, "not really a video");
 	let failures = opts.failures ?? 0;
@@ -62,7 +62,8 @@ function fakeRenderer(opts: { failures?: number; unavailable?: string } = {}): M
 		async render(code: string, quality: "preview" | "final"): Promise<ManimRender> {
 			api.renders.push({ code, quality });
 			if (failures-- > 0) throw new Error("NameError: name 'Sqare' is not defined");
-			return { video, durationSec: 12, frames: [{ png: png(), atSec: 1 }, { png: png(), atSec: 11 }] };
+			const motion = opts.motion?.(api.renders.length - 1);
+			return { video, durationSec: 12, frames: [{ png: png(), atSec: 1 }, { png: png(), atSec: 11 }], ...(motion ? { motion } : {}) };
 		},
 		async dispose() {},
 	};
@@ -171,6 +172,70 @@ describe("manim maker (fake model + fake renderer)", () => {
 		});
 		assert.equal(result.file, "job3.mp4");
 		assert.equal(renderer.renders.at(-1)?.code, SCENE);
+	});
+
+	it("sends a correct but static clip back for more movement, then delivers the revision", async () => {
+		const still: ClipMotion = { moving: 0.2, longestStill: 3.1, stills: [[4.5, 7.6]] };
+		const moving: ClipMotion = { moving: 0.7, longestStill: 0.6, stills: [] };
+		const renderer = fakeRenderer({ motion: (n) => (n === 0 ? still : moving) });
+		const engine = scriptedModel([
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_scene", input: { code: SCENE } }] },
+			{ toolCalls: [{ toolCallId: "r1", toolName: "render_scene", input: {} }] },
+			{ text: "Static version." },
+			{ toolCalls: [{ toolCallId: "e1", toolName: "edit_scene", input: { old_text: "self.wait(0.5)", new_text: "self.play(Rotate(Square()))" } }] },
+			{ toolCalls: [{ toolCallId: "r2", toolName: "render_scene", input: {} }] },
+			{ text: "The square is drawn, then turns." },
+		]);
+		const result = await runManimMaker({ title: "T", brief: "b" }, { engine, renderer, outputPath: path.join(tmp, "m", "job-m.mp4") });
+		assert.equal(result.file, "job-m.mp4");
+		assert.equal(result.notes, "The square is drawn, then turns.");
+		assert.deepEqual(renderer.renders.map((r) => r.quality), ["preview", "preview", "final"]);
+		assert.match(renderer.renders[2]!.code, /Rotate/);
+	});
+
+	it("delivers a static clip after two send-backs rather than looping", async () => {
+		const still: ClipMotion = { moving: 0.1, longestStill: 5, stills: [[1, 6]] };
+		const renderer = fakeRenderer({ motion: () => still });
+		const result = await runManimMaker({ title: "T", brief: "b" }, {
+			engine: scriptedModel([
+				{ toolCalls: [{ toolCallId: "w1", toolName: "write_scene", input: { code: SCENE } }] },
+				{ toolCalls: [{ toolCallId: "r1", toolName: "render_scene", input: {} }] },
+				{ text: "First." },
+				{ text: "Second." },
+				{ text: "Third." },
+			]),
+			renderer,
+			outputPath: path.join(tmp, "n", "job-n.mp4"),
+		});
+		assert.equal(result.file, "job-n.mp4");
+		assert.equal(result.notes, "Third.");
+		assert.deepEqual(renderer.renders.map((r) => r.quality), ["preview", "final"]);
+	});
+
+	it("judges motion against the bar and says where the clip freezes", () => {
+		assert.equal(motionProblem(undefined), null);
+		assert.equal(motionProblem({ moving: 0.7, longestStill: 0.8, stills: [] }), null);
+		assert.match(motionProblem({ moving: 0.19, longestStill: 3, stills: [[4.5, 7.3], [8, 10.8]] }) ?? "", /only 19% of the clip \(the bar is 45%\).*4\.5–7\.3 s, 8\.0–10\.8 s/);
+		assert.match(motionProblem({ moving: 0.6, longestStill: 2.6, stills: [[3, 5.6]] }) ?? "", /^the screen is frozen/);
+		assert.match(motionLine({ moving: 0.68, longestStill: 0.8, stills: [] }), /68% of the clip.*Motion check passed\./);
+		assert.match(motionLine({ moving: 0.2, longestStill: 3, stills: [[1, 4]] }), /MOTION CHECK FAILED/);
+		assert.equal(motionLine(undefined), "");
+	});
+
+	it("reads the review script's line and nothing else", () => {
+		const line = 'PAPERSPLAINER_REVIEW {"duration": 29.5, "interval": 0.5, "sheets": [{"file": "s0.png", "from": 0, "to": 5.5}], "last": "last.png", "motion": {"moving": 0.7, "longest_still": 0.6, "stills": []}}';
+		assert.equal(parseClipReview(`noise\n${line}\n`)?.motion.moving, 0.7);
+		assert.equal(parseClipReview("no review here"), null);
+		assert.equal(parseClipReview("PAPERSPLAINER_REVIEW {broken"), null);
+	});
+
+	it("tells the maker about the kit, the motion bar and shows the worked example", () => {
+		const systemPrompt = manimMakerInstructions(false);
+		assert.match(systemPrompt, /from explainer_kit import \*/);
+		assert.match(systemPrompt, /matvec_sweep\(scene, grid, column\)/);
+		assert.match(systemPrompt, /less\s+than 45% of their length/);
+		assert.match(systemPrompt, /class Explainer\(MovingCameraScene\):\n {4}def construct/);
+		assert.doesNotMatch(systemPrompt, /ONE BEAT AT A TIME/);
 	});
 
 	it("fails honestly when the model never writes a scene", async () => {
@@ -379,6 +444,49 @@ describe("real renders (need LH_MANIM_PYTHON)", () => {
 			Object.keys(scrubbedEnv({ PATH: "/bin", Path: "C:\\x", OPENROUTER_API_KEY: secret, GITHUB_TOKEN: "t", LH_DATA_DIR: "/d", TEXMFHOME: "/t", HOME: "/h" })).sort(),
 			["HOME", "PATH", "Path", "TEXMFHOME"],
 		);
+	});
+
+	it("every piece of the kit renders, and the review sees it move", { skip: !process.env.LH_MANIM_PYTHON, timeout: 300_000 }, async () => {
+		const renderer = createManimRenderer();
+		assert.equal(await renderer.prepare(() => {}), null);
+		const tour = fs.readFileSync(path.resolve("tests/fixtures/explainer-kit-tour.py"), "utf8");
+		const render = await renderer.render(tour, "preview");
+		assert.ok(render.durationSec > 30, `the tour runs its whole course (${render.durationSec} s)`);
+		assert.ok(render.motion && motionProblem(render.motion) === null, JSON.stringify(render.motion));
+		assert.ok(render.frames.length >= 4, "sheets plus the last frame");
+		assert.match(render.frames[0]!.caption ?? "", /^Frames 0\.0–/);
+		assert.equal(render.frames.at(-1)!.caption, "Last frame, full size:");
+		await renderer.dispose();
+	});
+
+	it("the maker's worked example renders and passes its own motion check", { skip: !process.env.LH_MANIM_PYTHON, timeout: 300_000 }, async () => {
+		const renderer = createManimRenderer();
+		assert.equal(await renderer.prepare(() => {}), null);
+		const example = fs.readFileSync(path.resolve("src/agent/subagents/toy-data/kit_example.py"), "utf8");
+		const render = await renderer.render(example, "preview");
+		assert.ok(render.motion && render.motion.moving > 0.6, JSON.stringify(render.motion));
+		assert.deepEqual(render.motion?.stills, []);
+		await renderer.dispose();
+	});
+
+	it("a slideshow fails the motion check", { skip: !process.env.LH_MANIM_PYTHON, timeout: 120_000 }, async () => {
+		const renderer = createManimRenderer();
+		assert.equal(await renderer.prepare(() => {}), null);
+		const slides = [
+			"from manim import *",
+			"class Explainer(Scene):",
+			"    def construct(self):",
+			"        for line in ['Genes are ranked', 'Ranks become tokens', 'Tokens enter the model']:",
+			"            t = Text(line, font_size=36)",
+			"            self.play(FadeIn(t), run_time=0.5)",
+			"            self.wait(3)",
+			"            self.play(FadeOut(t), run_time=0.5)",
+			"        self.add(Text('The model predicts', font_size=36))",
+			"        self.wait(2)",
+		].join("\n");
+		const render = await renderer.render(slides, "preview");
+		assert.match(motionProblem(render.motion) ?? "", /frozen/);
+		await renderer.dispose();
 	});
 
 	it("Manim reports a Python error as a render error", { skip: !process.env.LH_MANIM_PYTHON }, async () => {

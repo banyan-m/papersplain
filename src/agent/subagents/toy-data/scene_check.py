@@ -21,6 +21,8 @@ ALLOWED_MODULES = {
     "manim", "numpy", "math", "cmath", "random", "itertools", "functools", "collections", "typing", "dataclasses",
     "colorsys", "fractions", "decimal", "string", "re", "json", "csv", "enum", "operator", "statistics", "textwrap",
     "copy", "bisect", "heapq", "abc", "__future__",
+    # papersplainer's kit of moving pieces, copied beside every scene.
+    "explainer_kit",
 }
 
 # Builtins and leaked module names that open a way out.

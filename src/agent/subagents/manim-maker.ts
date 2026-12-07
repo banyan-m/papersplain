@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -36,14 +37,56 @@ export interface ManimMakerInput {
 	brief: string;
 }
 
+/** How much of a clip moves (review_clip.py). */
+export interface ClipMotion {
+	/** Share of the clip, 0 to 1, in which something on screen changes (final hold excluded). */
+	moving: number;
+	/** Longest stretch with nothing changing, in seconds. */
+	longestStill: number;
+	/** Stretches of 2.5 s or more with nothing changing: [from, to] in seconds. */
+	stills: [number, number][];
+}
+
 /** What one render produced. */
 export interface ManimRender {
 	/** Absolute path of the mp4. */
 	video: string;
 	durationSec: number;
-	/** PNG frames sampled across the clip, with their timestamps. */
-	frames: { png: Buffer; atSec: number }[];
+	/** Images for the maker to look at, in order: sheets of frames taken every
+	 *  half second, then the last frame. `caption` says what each one is. */
+	frames: { png: Buffer; atSec: number; caption?: string }[];
+	/** Absent when it could not be measured (and from test renderers). */
+	motion?: ClipMotion;
 }
+
+/** The bar a preview must clear before it is delivered. */
+export const MOTION_BAR = { moving: 0.45, stillSec: 2.5 } as const;
+
+/** Why a clip moves too little to deliver (null = it moves enough, or was not measured). Pure. */
+export function motionProblem(motion: ClipMotion | undefined): string | null {
+	if (!motion) return null;
+	const problems: string[] = [];
+	if (motion.moving < MOTION_BAR.moving) {
+		problems.push(`something moves during only ${Math.round(motion.moving * 100)}% of the clip (the bar is ${Math.round(MOTION_BAR.moving * 100)}%)`);
+	}
+	if (motion.stills.length > 0) {
+		problems.push(`the screen is frozen for ${MOTION_BAR.stillSec} s or more at ${motion.stills.map(([a, b]) => `${a.toFixed(1)}–${b.toFixed(1)} s`).join(", ")}`);
+	}
+	return problems.length > 0 ? problems.join("; and ") : null;
+}
+
+/** One line on how the clip moves, for the maker. Pure. */
+export function motionLine(motion: ClipMotion | undefined): string {
+	if (!motion) return "";
+	const problem = motionProblem(motion);
+	const facts = `Motion: something moves during ${Math.round(motion.moving * 100)}% of the clip; longest still stretch ${motion.longestStill.toFixed(1)} s.`;
+	return problem
+		? `${facts}\nMOTION CHECK FAILED: ${problem}. This reads as a slideshow. Make the data itself travel, morph, sort or grow through those stretches (see the motion rules), and cut waits that hold a finished picture.`
+		: `${facts} Motion check passed.`;
+}
+
+/** How many times a correct but static clip is sent back before it is delivered anyway. */
+const MOTION_RETRIES = 2;
 
 /** The render seam (tests inject a fake; production runs Manim). */
 export interface ManimRenderer {
@@ -68,7 +111,22 @@ export interface ManimMakerOptions {
 	chatId?: string;
 }
 
-const instructions = (latex: boolean): string => `You are an animation maker for scientific explanations. You receive a brief describing ONE short
+/** The worked example in the maker's instructions: the kit-based CellGemma scene, without its file header. */
+let kitExampleText: string | undefined;
+function kitExample(): string {
+	if (kitExampleText === undefined) {
+		try {
+			const source = readFileSync(KIT_EXAMPLE, "utf8");
+			kitExampleText = source.slice(Math.max(0, source.indexOf("from manim import"))).trim();
+		} catch {
+			kitExampleText = "(the example could not be read)";
+		}
+	}
+	return kitExampleText;
+}
+
+/** The maker's system prompt (exported for tests). */
+export const manimMakerInstructions = (latex: boolean): string => `You are an animation maker for scientific explanations. You receive a brief describing ONE short
 animation that explains an idea from a research paper (an algorithm stepping through data, a pipeline, a
 transformation, a comparison that unfolds over time), and you return ONE correct, readable Manim animation.
 You never see the paper or the conversation; the brief is everything you know.
@@ -81,55 +139,100 @@ You write Python for Manim Community Edition. Your three tools:
 - write_scene({ code }): write the complete Python source (overwrites the previous version).
 - edit_scene({ old_text, new_text }): exact-match replacement in the current source; old_text must appear
   EXACTLY ONCE. For anything beyond a one-spot fix, write_scene the whole file again.
-- render_scene({}): render a fast preview. Frames sampled across the clip arrive as images right after the
-  tool result, each labelled with its timestamp. A render error returns the traceback instead.
+- render_scene({}): render a fast preview. You then see sheets of frames taken every half second (each
+  frame stamped with its time), the last frame at full size, and a MOTION measure: how much of the clip
+  moves and where the screen sits frozen. A render error returns the traceback instead.
 
 Scene requirements:
-- Start with \`from manim import *\` and define exactly one scene: \`class ${MANIM_SCENE_CLASS}(Scene):\` with
-  a \`construct(self)\` method. No other scene classes, no \`if __name__\` block, no config changes.
-- Standard library and numpy only. No network or subprocess access, and no external assets (images, SVG
-  files, fonts, sounds). The one exception for files: when the brief lists example data files, the scene may
-  READ them from the relative folder data/ (for example open("data/reads.fastq")) and should show their real
-  contents instead of retyping them.
+- Start with \`from manim import *\` and \`from explainer_kit import *\`, and define exactly one scene:
+  \`class ${MANIM_SCENE_CLASS}(MovingCameraScene):\` (or \`(Scene)\` when the camera never moves) with a
+  \`construct(self)\` method. No other scene classes, no \`if __name__\` block, no config changes.
+- Standard library, numpy and the kit only. No network or subprocess access, and no external assets
+  (images, SVG files, fonts, sounds). The one exception for files: when the brief lists example data files,
+  the scene may READ them from the relative folder data/ (for example open("data/reads.fastq")) and should
+  show their real contents instead of retyping them.
 - A scene that imports other modules, opens other files, or touches Python internals (getattr, eval, dunder
   attributes) is rejected before it runs; the error lists the lines to change.
-- Length: aim for 10 to 40 seconds. Use self.wait() so each step can be read.
-- Dark default background, large text (font_size 28 or more for labels).
-
-House style — the idiom of a 3Blue1Brown explainer. Follow it unless the brief says otherwise:
-- ONE QUANTITY, ONE COLOUR, for the whole animation. Pick a colour per thing the data becomes (the input
-  profile BLUE, the thing the model predicts YELLOW, a discarded part GREY) and never reuse a colour for
-  something else. Keep a small palette: two accent colours plus white text and grey for what is inactive.
-- THINGS MORPH, THEY DO NOT CUT. When a vector becomes a sequence, or a matrix becomes a number, use
-  Transform or ReplacementTransform on the SAME mobject so the learner's eye follows it. Reach for
-  FadeOut only when something genuinely leaves the story.
-- ONE BEAT AT A TIME. Each step in the brief is one animation followed by self.wait(1) or more. Never
-  play two unrelated changes at once; simultaneous play() is for parts of a SINGLE movement.
-- LABELS PERSIST. Put a label beside the object it names with next_to and move them together in a VGroup.
-  A label that flashes and vanishes teaches nothing. Keep a small title in a corner (to_corner(UL)) for
-  the whole clip.
-- THE FRAME IS BUILT, THEN FILLED. Place the empty structure first — boxes, axes, the row of slots — then
-  move data into it. The learner should always know where a thing is going before it goes there.
-- SHOW SHAPE, NOT SCALE. For a real size, draw a handful of elements and label the count ("1,000 genes")
-  or use a brace. Never draw a thousand of anything.
-- EMPHASIS WITHOUT CUTTING. Indicate, Circumscribe, Flash or a colour change to draw the eye. The camera
-  stays still.
-- FINISH ON THE ANSWER. The last thing on screen is the thing the learner should remember, alone or
-  nearly alone, held for at least two seconds.
-- Keep everything inside the frame (about 14 units wide by 8 high). Nothing may overlap unless intended.
-- One idea, fewest elements. Animate only what the brief specifies; never invent data or steps.
+- Length: 15 to 40 seconds. Dark default background; labels at font_size 18 or more, captions 28.
 ${latex
 	? "- LaTeX is installed: MathTex and Tex are available for formulas. Use Text for ordinary words."
-	: "- LaTeX is NOT installed on this computer: never use MathTex, Tex, or anything that needs LaTeX\n  (including DecimalNumber and Axes numbers with default labels). Write formulas with Text, using Unicode\n  symbols and subscripts where needed."}
+	: "- LaTeX is NOT installed on this computer: never use MathTex, Tex, or anything that needs LaTeX\n  (including DecimalNumber and Axes numbers with default labels). Write formulas with Text, using Unicode\n  symbols and subscripts where needed. Numbers that change use the kit's live_text or ticker."}
 
-THE ONE RULE THAT MATTERS MOST: verify by looking. A successful render only proves the code ran. Look at
-every sampled frame and check:
-- Is each value, label, and position correct for that moment of the animation?
-- Is anything clipped, overlapping, too small, or left on screen after it should have gone?
-- Does the sequence of frames tell the brief's story in the right order?
+THE KIT. \`explainer_kit\` holds moving pieces that were designed and checked by hand. Build from them
+first: they already move well and avoid known rendering bugs. Write your own motion only for what none of
+them covers, in the same spirit. (Functions that take \`scene\` play their own animations; the others
+return an animation or a mobject.)
+  Data as geometry:
+  - bar_strip(values, labels, color=, scale=, spacing=, base=) → columns VGroup(bar, label), each with
+    .value and .name; grow_strip(strip) animation: bars rise one after another.
+  - sort_strip(scene, strip, descending=True): columns arc past each other into order.
+  - value_cell(v), value_column(values) (a vector), value_grid(rows) (a matrix): numbers in tinted cells.
+  - matvec_sweep(scene, grid, column) → result column: matrix times vector, row by row, products flying
+    in and pouring into each result cell. The result's .equals is its "=" sign.
+  Tokens and sequences:
+  - token_chip(text, color=): one token. bars_to_tokens(scene, strip, y=): each bar collapses into its token.
+  - sequence_chips("ACGT…"): letters in coloured squares. slide_window(scene, chips, k, collect_at=, limit=):
+    a k-wide window slides along, copying each k-mer out into a column.
+  - attention_web(scene, tokens, weights, query=i) → arcs from token i, thick where the weight is high.
+    blend_tokens(scene, tokens, weights, text, at) → new chip: the weighted mix flowing into one token.
+  The model:
+  - model_block(name, width=, height=): a box with a name. stream_into(items, block) animation: items fly in
+    and shrink. glow(block) animation: the block's outline lights up while it works.
+  - pipeline(names) → .blocks, .arrows; fly_through(scene, packet, pipe, frame=, colors=): a packet travels
+    block to block, changing colour at each stage, the camera following when frame is given.
+  Points, curves, graphs:
+  - fit_points(raw_xy, width=, height=, center=), dot_cloud(points, colors=), move_cloud(scene, cloud,
+    new_points, colors=): an embedding shifting, clusters forming.
+  - curve(fn, x_range=, width=, height=, origin=, color=) and morph_curve(scene, curve, new_fn, color=):
+    a distribution bending into another shape, with no axes and no LaTeX.
+  - node_graph({name: (x, y)}, [(a, b), …]) → .nodes, .edges; pass_messages(scene, graph): dots run along
+    the edges and the receiving nodes light up.
+  Camera, captions, live values:
+  - focus(frame, mobject, margin=) animation: the camera glides to and zooms on something.
+  - say(scene, old_caption, text, frame) → new caption: one line at the top, sliding out and in, kept
+    in place and size while the camera moves (frame=None in a plain Scene; old_caption=None the first time).
+  - live_text(fn) and ticker("{:.2f}", tracker): text redrawn every frame, so numbers tick as a
+    ValueTracker moves.
+  Known traps: never Transform one Text into another (the letters scramble; use say or FadeOut/FadeIn);
+  never set_stroke or set_fill on a whole labelled group (it paints the letters too; target the shape, [0]).
 
-Workflow: plan the layout and timeline, write_scene, render_scene, LOOK critically, fix, and re-render until
-correct. Never finish without having looked at a render of your FINAL code.
+MOTION IS THE EXPLANATION. You are making a 3Blue1Brown-style explainer, not slides:
+- THE DATA ITSELF MOVES. Every step of the brief is a movement of the thing it is about: bars sort, cells fly
+  onto a row and fuse into a sum, tokens stream into a block, points drift into clusters, a curve bends. A
+  box that appears with a sentence in it is not a step; the sentence goes in the caption and the box does
+  something.
+- SOMETHING IS ALWAYS MOVING. Pause (self.wait, 0.5 to 1 s) only right after an idea lands, never between
+  every step, and never on a screen that is just text. The motion check rejects clips that move during less
+  than ${Math.round(MOTION_BAR.moving * 100)}% of their length or freeze for ${MOTION_BAR.stillSec} s or more before the end.
+- THINGS MORPH, THEY DO NOT CUT. When a vector becomes a sequence or a matrix becomes a number, transform
+  the SAME object (ReplacementTransform, the kit's pieces) so the eye follows it. FadeOut only what truly
+  leaves the story.
+- ONE QUANTITY, ONE COLOUR, for the whole clip: a colour per thing the data becomes (the input BLUE, the
+  prediction YELLOW, the discarded GREY), plus white text and grey for what is inactive.
+- WORDS ARE ONE CAPTION LINE at the top, changed with say() as the story moves on. Short labels sit on
+  the objects they name and travel with them. No paragraphs, no bullet lists, no title cards.
+- THE CAMERA MAY MOVE. Pan to where the data goes next (MovingCameraScene, frame.animate, focus) rather
+  than clearing the screen and starting a new picture.
+- SHOW SHAPE, NOT SCALE: a handful of elements standing for many, the real count in the caption or a label.
+- FINISH ON THE ANSWER: the last picture is the thing to remember, held about two seconds.
+- Keep everything inside the frame (about 14 units wide by 8 high). Nothing may overlap unless intended.
+- One idea, fewest elements. Animate only what the brief specifies; never invent steps. Where the brief
+  gives no numbers, small made-up example values are fine; say so in your notes.
+
+A WORKED EXAMPLE of the style, built from the kit (illustrative data; do not copy its content, copy how it
+moves):
+\`\`\`python
+${kitExample()}
+\`\`\`
+
+VERIFY BY LOOKING. A successful render only proves the code ran. Read every sheet and check:
+- Is each value, label and position correct at that moment? (Correctness comes before everything: a wrong
+  number, an arrow to the wrong element or steps out of order are failures however well it moves.)
+- Is anything clipped, overlapping, too small, scrambled mid-change, or left on screen after it should go?
+- Does the sequence tell the brief's story in order, and does the motion measure pass?
+
+Workflow: plan the layout and the movements, write_scene, render_scene, LOOK critically, fix, and re-render
+until it is correct and moves. Never finish without having looked at a render of your FINAL code.
 
 Your FINAL message: 2 to 4 sentences of notes for the guide: what the animation shows, in order, and any
 caveats. NEVER the code itself. If you cannot make a correct animation of the brief, say exactly that and why.`;
@@ -140,7 +243,7 @@ export function createManimTools(): Record<string, Tool> {
 			name: "write_scene",
 			description: "Write the complete Manim Python source for the animation (overwrites any previous version).",
 			parameters: Type.Object({
-				code: Type.String({ description: `Complete Python source defining class ${MANIM_SCENE_CLASS}(Scene).` }),
+				code: Type.String({ description: `Complete Python source defining class ${MANIM_SCENE_CLASS}(MovingCameraScene) or (Scene).` }),
 			}),
 		},
 		edit_scene: {
@@ -154,7 +257,7 @@ export function createManimTools(): Record<string, Tool> {
 		},
 		render_scene: {
 			name: "render_scene",
-			description: "Render a fast preview of the current source and show you frames sampled across the clip. No arguments.",
+			description: "Render a fast preview of the current source and show you sheets of frames every half second plus a motion measure. No arguments.",
 			parameters: Type.Object({}),
 		},
 	};
@@ -169,14 +272,15 @@ export function sceneProblem(code: string): string | null {
 }
 
 const LOOK_MESSAGE =
-	"Here are frames sampled across the preview, in order. Inspect each one critically (values, positions, clipping, overlap, order):";
+	"Here is the preview: sheets of frames taken every half second (read each sheet left to right, then down), then the last frame at full size. Inspect them critically (values, positions, clipping, overlap, order, and what moves between frames):";
+const MOTION_SENT_BACK = "The animation is not delivered yet: it moves too little to teach by motion.";
 const UNLOOKED_FINISH_MESSAGE =
-	"You finished without looking at a render of your final code. Above are frames from its render. If the animation is correct and clean, reply with just your notes; otherwise fix it and render again.";
+	"You finished without looking at a render of your final code. Above are frames from its render. If the animation is correct, clean and passes the motion check, reply with just your notes; otherwise fix it and render again.";
 
 export async function runManimMaker(input: ManimMakerInput, opts: ManimMakerOptions): Promise<ManimResult> {
 	const title = input.title.trim() || "Animation";
 	const brief = input.brief.trim() || "(no brief)";
-	const maxIterations = opts.maxIterations ?? 10;
+	const maxIterations = opts.maxIterations ?? 14;
 	const failed = (reason: string): ManimResult => ({ title, file: "", notes: `FAILED: ${reason}` });
 	const renderer = opts.renderer ?? createManimRenderer({ dataDir: opts.dataDir });
 
@@ -189,7 +293,7 @@ export async function runManimMaker(input: ManimMakerInput, opts: ManimMakerOpti
 		const sessionId = randomUUID();
 		const capture = createBackgroundCapture({ role: "visualMaker", runId: sessionId, sourceId: opts.chatId });
 		const streamEngine = { ...engine, streamFn: backgroundCaptureStream(workerRequestStream(engine.streamFn), capture) };
-		const systemPrompt = instructions(renderer.latex);
+		const systemPrompt = manimMakerInstructions(renderer.latex);
 		let messages: Message[] = [
 			{
 				role: "user",
@@ -205,19 +309,22 @@ export async function runManimMaker(input: ManimMakerInput, opts: ManimMakerOpti
 		];
 		let currentCode: string | null = null;
 		let renderedCode: string | null = null;
+		let renderedMotion: ClipMotion | undefined;
+		let motionRetries = 0;
 		let finalText = "";
 		let captureError: unknown;
 
 		const look = async (render: ManimRender, lead: string): Promise<Message> => {
+			const motion = motionLine(render.motion);
 			const content: Extract<Message, { role: "user" }>["content"] = [
-				{ type: "text", text: `${lead}\nClip length: ${render.durationSec.toFixed(1)} s.` },
+				{ type: "text", text: `${lead}\nClip length: ${render.durationSec.toFixed(1)} s.${motion ? `\n${motion}` : ""}` },
 			];
 			for (const frame of render.frames) {
 				const image: ProcessImageResult = await processImage(frame.png, "image/png", {
 					resizeOptions: engine.model.inputLimits?.images?.resize,
 				});
 				if (!image.ok) throw new Error(image.message);
-				(content as unknown[]).push({ type: "text", text: `Frame at ${frame.atSec.toFixed(1)} s:` });
+				(content as unknown[]).push({ type: "text", text: frame.caption ?? `Frame at ${frame.atSec.toFixed(1)} s:` });
 				(content as unknown[]).push({ type: "image", data: image.data, mimeType: image.mimeType });
 			}
 			return { role: "user", content, timestamp: Date.now() };
@@ -270,7 +377,19 @@ export async function runManimMaker(input: ManimMakerInput, opts: ManimMakerOpti
 							continue;
 						}
 						renderedCode = currentCode;
+						renderedMotion = render.motion;
 						messages = [...messages, await look(render, UNLOOKED_FINISH_MESSAGE)];
+						continue;
+					}
+					const still = motionProblem(renderedMotion);
+					if (still && motionRetries < MOTION_RETRIES) {
+						motionRetries++;
+						opts.onActivity?.("motion check: sent back for more movement");
+						messages = [...messages, {
+							role: "user",
+							content: `${MOTION_SENT_BACK} ${still}.\nRevise the scene so the data itself moves through those stretches, render it, look, and finish again. Keep everything correct.`,
+							timestamp: Date.now(),
+						}];
 						continue;
 					}
 					return await deliver();
@@ -329,6 +448,7 @@ export async function runManimMaker(input: ManimMakerInput, opts: ManimMakerOpti
 							const render = await renderer.render(currentCode, "preview", opts.abortSignal);
 							lookMessage = await look(render, LOOK_MESSAGE);
 							renderedCode = currentCode;
+							renderedMotion = render.motion;
 							opts.onActivity?.("render_scene: inspecting frames");
 							toolResults.push(toolText(call.id, call.name, `Rendered (${render.durationSec.toFixed(1)} s). Frames follow in the next message. Look at them.`));
 						} catch (err) {
@@ -369,32 +489,33 @@ function errorText(err: unknown): string {
 
 // ─── the production renderer ─────────────────────────────────────────────────
 
-/** Samples frames from an mp4 with PyAV (a Manim dependency), so no ffmpeg
- *  install is needed. Prints one JSON line: { duration, frames: [{file, at}] }. */
-const FRAME_SCRIPT = `
-import json, sys
-import av
+const TOY_DATA = path.join(PATHS.root, "src", "agent", "subagents", "toy-data");
+const SCENE_CHECK = path.join(TOY_DATA, "scene_check.py");
+/** The kit of moving pieces, copied beside every scene (`from explainer_kit import *`). */
+export const EXPLAINER_KIT = path.join(TOY_DATA, "explainer_kit.py");
+/** The worked example shown in the maker's instructions. */
+const KIT_EXAMPLE = path.join(TOY_DATA, "kit_example.py");
+/** Frame sheets and the motion measure, run on every render (PyAV and Pillow come with Manim). */
+const REVIEW_CLIP = path.join(TOY_DATA, "review_clip.py");
 
-video, out_dir, count = sys.argv[1], sys.argv[2], int(sys.argv[3])
-with av.open(video) as container:
-    stream = container.streams.video[0]
-    frames = [f for f in container.decode(stream)]
-total = len(frames)
-if total == 0:
-    raise SystemExit("the render produced no frames")
-rate = float(stream.average_rate or 15)
-duration = total / rate
-picks = sorted({min(total - 1, round((i + 0.5) * total / count)) for i in range(count)} | {total - 1})
-result = []
-for n, index in enumerate(picks):
-    name = f"{out_dir}/frame{n}.png"
-    frames[index].to_image().save(name)
-    result.append({"file": name, "at": index / rate})
-print(json.dumps({"duration": duration, "frames": result}))
-`;
+interface ClipReview {
+	duration: number;
+	interval: number;
+	sheets: { file: string; from: number; to: number }[];
+	last: string;
+	motion: { moving: number; longest_still: number; stills: [number, number][] };
+}
 
-const PREVIEW_FRAMES = 5;
-const SCENE_CHECK = path.join(PATHS.root, "src", "agent", "subagents", "toy-data", "scene_check.py");
+/** The review script's JSON line, or null. Pure. */
+export function parseClipReview(stdout: string): ClipReview | null {
+	const line = stdout.split("\n").find((l) => l.startsWith("PAPERSPLAINER_REVIEW "));
+	if (!line) return null;
+	try {
+		return JSON.parse(line.slice("PAPERSPLAINER_REVIEW ".length)) as ClipReview;
+	} catch {
+		return null;
+	}
+}
 
 export function createManimRenderer(options: { dataDir?: string } = {}): ManimRenderer {
 	let python: string | null = null;
@@ -410,7 +531,6 @@ export function createManimRenderer(options: { dataDir?: string } = {}): ManimRe
 				return `the Manim environment could not be set up: ${errorText(err)}`;
 			}
 			workDir = await fs.mkdtemp(path.join(os.tmpdir(), "lh-manim-"));
-			await fs.writeFile(path.join(workDir, "frames.py"), FRAME_SCRIPT);
 			return null;
 		},
 		async render(code, quality, signal) {
@@ -426,6 +546,7 @@ export function createManimRenderer(options: { dataDir?: string } = {}): ManimRe
 				throw new Error(`NOT ALLOWED, the scene was not run. A scene may only use manim, numpy and pure-data standard library modules, and may only read files under data/:\n${problems.join("\n")}`);
 			}
 			if (options.dataDir) await fs.cp(options.dataDir, path.join(dir, "data"), { recursive: true }).catch(() => {});
+			await fs.copyFile(EXPLAINER_KIT, path.join(dir, "explainer_kit.py"));
 			const run = await runProcess(
 				python,
 				["-I", "-m", "manim", "render", quality === "final" ? "-qm" : "-ql", "--disable_caching", "--progress_bar", "none",
@@ -438,11 +559,20 @@ export function createManimRenderer(options: { dataDir?: string } = {}): ManimRe
 			if (!video) throw new Error(`Manim finished but wrote no video. Output:\n${tail(`${run.stdout}\n${run.stderr}`, 1500)}`);
 			const framesDir = path.join(dir, "frames");
 			await fs.mkdir(framesDir, { recursive: true });
-			const sample = await runProcess(python, [path.join(workDir, "frames.py"), video, framesDir, String(PREVIEW_FRAMES)], { signal, timeoutMs: 120_000 });
-			if (sample.code !== 0) throw new Error(`sampling frames failed: ${tail(sample.stderr)}`);
-			const parsed = JSON.parse(sample.stdout.trim().split("\n").pop() ?? "{}") as { duration: number; frames: { file: string; at: number }[] };
-			const frames = await Promise.all(parsed.frames.map(async (f) => ({ png: await fs.readFile(f.file), atSec: f.at })));
-			return { video, durationSec: parsed.duration, frames };
+			const sample = await runProcess(python, ["-I", REVIEW_CLIP, video, framesDir], { signal, timeoutMs: 180_000, scrubEnv: true });
+			const review = sample.code === 0 ? parseClipReview(sample.stdout) : null;
+			if (!review) throw new Error(`reviewing the render failed: ${tail(sample.stderr || sample.stdout)}`);
+			const frames: ManimRender["frames"] = [];
+			for (const sheet of review.sheets) {
+				frames.push({
+					png: await fs.readFile(sheet.file),
+					atSec: sheet.from,
+					caption: `Frames ${sheet.from.toFixed(1)}–${sheet.to.toFixed(1)} s, one every ${review.interval} s:`,
+				});
+			}
+			frames.push({ png: await fs.readFile(review.last), atSec: review.duration, caption: "Last frame, full size:" });
+			const motion: ClipMotion = { moving: review.motion.moving, longestStill: review.motion.longest_still, stills: review.motion.stills };
+			return { video, durationSec: review.duration, frames, motion };
 		},
 		async dispose() {
 			if (workDir) await fs.rm(workDir, { recursive: true, force: true });
