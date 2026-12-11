@@ -1,10 +1,12 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { useContext, useEffect, useRef, type CSSProperties } from "react";
 import { isSectionCardDetails, type ArtifactPartProps, type SectionCardDetails, type SectionTone } from "@/src/core";
 import { HostMarkdown } from "@/components/host-markdown";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import { useImageSnapshot } from "./use-image-snapshot";
+import { ChatActionsContext } from "@/components/chat";
+import { renderFileUrl } from "./render-card";
 
 /**
  * papersplainer: one section of a paper as a reading spread (the guide's
@@ -12,6 +14,10 @@ import { useImageSnapshot } from "./use-image-snapshot";
  * below. Layout "side": the figure stays pinned on the left while the
  * points scroll past it on the right (wide windows; it stacks when narrow).
  * Each point has its own colour; the takeaway closes the card.
+ *
+ * Walkthrough steps (2026-12-11, kind "angles"): the five points are the
+ * same idea from five fixed angles, a strip on top shows where in the whole
+ * model the step is, and the clip of just this movement plays in a loop.
  */
 
 /** Readable on both the dark and the light theme. */
@@ -54,6 +60,46 @@ function Figure({ figure, pinned }: { figure: NonNullable<SectionCardDetails["fi
 	);
 }
 
+/** The breakdown's parts in a row, the current one lit (all of them for the recap). */
+function WholeModel({ whole }: { whole: NonNullable<SectionCardDetails["whole"]> }) {
+	return (
+		<ol data-testid="section-whole" aria-label="Where this is in the whole model" className="mb-3 flex flex-wrap items-center gap-1 text-[11px]">
+			{whole.parts.map((title, i) => {
+				const lit = whole.current === null || whole.current === i;
+				return (
+					<li key={i} className="flex items-center gap-1">
+						{i > 0 && <span aria-hidden className="text-muted-foreground/60">→</span>}
+						<span
+							data-current={whole.current === i ? "" : undefined}
+							aria-current={whole.current === i ? "step" : undefined}
+							className={lit ? "rounded-md bg-foreground px-2 py-0.5 font-medium text-background" : "rounded-md border border-border px-2 py-0.5 text-muted-foreground"}
+						>
+							{title}
+						</span>
+					</li>
+				);
+			})}
+		</ol>
+	);
+}
+
+/** Just this movement of the model, looping. */
+function Clip({ clip }: { clip: NonNullable<SectionCardDetails["clip"]> }) {
+	const chatId = useContext(ChatActionsContext)?.chatId;
+	const url = renderFileUrl(chatId, clip.file);
+	const ref = useRef<HTMLVideoElement>(null);
+	useEffect(() => {
+		ref.current?.play().catch(() => {});
+	}, [url]);
+	if (!url) return null;
+	return (
+		<figure data-testid="section-clip">
+			<video ref={ref} src={url} controls loop muted playsInline autoPlay preload="auto" className="block w-full overflow-hidden rounded-lg bg-black" />
+			<figcaption className="mt-2 text-xs text-muted-foreground">{clip.part}, movement {clip.beat}</figcaption>
+		</figure>
+	);
+}
+
 export function SectionCardView({ details }: { details: SectionCardDetails }) {
 	const side = details.layout === "side" && Boolean(details.figure);
 	const points = (
@@ -77,6 +123,7 @@ export function SectionCardView({ details }: { details: SectionCardDetails }) {
 	return (
 		<section data-testid="section-card" data-layout={side ? "side" : "stack"} className="@container my-5 rounded-xl border border-border bg-card p-5">
 			<header className="mb-4">
+				{details.whole && <WholeModel whole={details.whole} />}
 				{details.kicker && <p className="mb-1 text-xs font-medium text-muted-foreground">{details.kicker}</p>}
 				<h3 className="font-title text-xl font-semibold leading-snug text-foreground">{details.title}</h3>
 			</header>
@@ -87,12 +134,13 @@ export function SectionCardView({ details }: { details: SectionCardDetails }) {
 				</div>
 			) : (
 				<div className="flex flex-col gap-5">
+					{details.clip && <Clip clip={details.clip} />}
 					{details.figure && <Figure figure={details.figure} pinned={false} />}
 					{points}
 				</div>
 			)}
 			<div data-testid="section-takeaway" className="mt-5 rounded-lg bg-foreground/[0.06] px-4 py-3">
-				<p className="mb-0.5 text-xs font-semibold text-muted-foreground">Takeaway</p>
+				<p className="mb-0.5 text-xs font-semibold text-muted-foreground">{details.kind === "angles" ? "Putting it together" : "Takeaway"}</p>
 				<div className="text-[15px] font-medium leading-relaxed text-foreground [&_p]:my-0">
 					<HostMarkdown text={details.takeaway} />
 				</div>

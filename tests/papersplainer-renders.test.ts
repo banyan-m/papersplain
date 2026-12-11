@@ -17,7 +17,7 @@ import { after, describe, it } from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../src/agent/models.ts";
-import { createManimRenderer, manimMakerInstructions, motionLine, motionProblem, parseClipReview, runManimMaker, sceneProblem, type ClipMotion, type ManimRender, type ManimRenderer } from "../src/agent/subagents/manim-maker.ts";
+import { beatOfSection, createManimRenderer, manimMakerInstructions, motionLine, motionProblem, parseClipReview, runManimMaker, sceneProblem, type ClipMotion, type ManimRender, type ManimRenderer } from "../src/agent/subagents/manim-maker.ts";
 import { createMoleculeTool, moleculeInputProblem } from "../src/agent/tools/molecule.ts";
 import { safeFetchOverride } from "../src/agent/tools/safe-fetch.ts";
 import { chatRendersDir, micromambaAssetName, needsCondaBase, runProcess, scrubbedEnv, trimEnv, uvAssetName } from "../src/agent/subagents/render-env.ts";
@@ -51,7 +51,7 @@ function png(): Buffer {
 	return canvas.toBuffer("image/png");
 }
 
-function fakeRenderer(opts: { failures?: number; unavailable?: string; motion?: (renderIndex: number) => ClipMotion | undefined } = {}): ManimRenderer & { renders: Array<{ code: string; quality: string }> } {
+function fakeRenderer(opts: { failures?: number; unavailable?: string; motion?: (renderIndex: number) => ClipMotion | undefined; sections?: string[] } = {}): ManimRenderer & { renders: Array<{ code: string; quality: string }> } {
 	const video = path.join(tmp, "fake.mp4");
 	fs.writeFileSync(video, "not really a video");
 	let failures = opts.failures ?? 0;
@@ -63,7 +63,14 @@ function fakeRenderer(opts: { failures?: number; unavailable?: string; motion?: 
 			api.renders.push({ code, quality });
 			if (failures-- > 0) throw new Error("NameError: name 'Sqare' is not defined");
 			const motion = opts.motion?.(api.renders.length - 1);
-			return { video, durationSec: 12, frames: [{ png: png(), atSec: 1 }, { png: png(), atSec: 11 }], ...(motion ? { motion } : {}) };
+			const sections = quality === "final" && opts.sections
+				? opts.sections.map((name) => {
+					const file = path.join(tmp, `section-${name}.mp4`);
+					fs.writeFileSync(file, `clip ${name}`);
+					return { name, video: file, durationSec: 3 };
+				})
+				: undefined;
+			return { video, durationSec: 12, frames: [{ png: png(), atSec: 1 }, { png: png(), atSec: 11 }], ...(motion ? { motion } : {}), ...(sections ? { sections } : {}) };
 		},
 		async dispose() {},
 	};
@@ -139,6 +146,24 @@ describe("manim maker (fake model + fake renderer)", () => {
 		assert.equal(result.notes, "A square is drawn, then held.");
 		assert.deepEqual(renderer.renders.map((r) => r.quality), ["preview", "final"]);
 		assert.equal(fs.existsSync(out), true);
+	});
+
+	it("keeps each marked movement as its own clip beside the whole one", async () => {
+		const renderer = fakeRenderer({ sections: ["beat1", "beat2", "intro", "beat2"] });
+		const out = path.join(tmp, "s", "job-s.mp4");
+		const result = await runManimMaker({ title: "T", brief: "b" }, {
+			engine: scriptedModel([
+				{ toolCalls: [{ toolCallId: "w1", toolName: "write_scene", input: { code: SCENE } }] },
+				{ toolCalls: [{ toolCallId: "r1", toolName: "render_scene", input: {} }] },
+				{ text: "Two movements." },
+			]),
+			renderer,
+			outputPath: out,
+		});
+		assert.deepEqual(result.beats, [{ beat: 1, file: "job-s-beat1.mp4", durationSec: 3 }, { beat: 2, file: "job-s-beat2.mp4", durationSec: 3 }]);
+		assert.equal(fs.readFileSync(path.join(tmp, "s", "job-s-beat2.mp4"), "utf8"), "clip beat2");
+		assert.equal(beatOfSection("beat12"), 12);
+		assert.equal(beatOfSection("intro"), null);
 	});
 
 	it("forces a look when the model finishes without rendering its final code", async () => {
@@ -467,6 +492,32 @@ describe("real renders (need LH_MANIM_PYTHON)", () => {
 		assert.ok(render.motion && render.motion.moving > 0.6, JSON.stringify(render.motion));
 		assert.deepEqual(render.motion?.stills, []);
 		await renderer.dispose();
+	});
+
+	it("a final render cuts the clip at each movement", { skip: !process.env.LH_MANIM_PYTHON, timeout: 120_000 }, async () => {
+		const out = path.join(tmp, "real-beats", "clip.mp4");
+		const scene = [
+			"from manim import *",
+			"class Explainer(Scene):",
+			"    def construct(self):",
+			"        self.next_section('beat1')",
+			"        s = Square()",
+			"        self.play(Create(s))",
+			"        self.next_section('beat2')",
+			"        self.play(s.animate.shift(RIGHT * 2).set_color(YELLOW))",
+		].join("\n");
+		const result = await runManimMaker({ title: "Square", brief: "b" }, {
+			engine: scriptedModel([
+				{ toolCalls: [{ toolCallId: "w1", toolName: "write_scene", input: { code: scene } }] },
+				{ toolCalls: [{ toolCallId: "r1", toolName: "render_scene", input: {} }] },
+				{ text: "Drawn, then moved." },
+			]),
+			renderer: createManimRenderer(),
+			outputPath: out,
+		});
+		assert.equal(result.file, "clip.mp4", result.notes);
+		assert.deepEqual(result.beats?.map((b) => [b.beat, b.file]), [[1, "clip-beat1.mp4"], [2, "clip-beat2.mp4"]]);
+		for (const b of result.beats ?? []) assert.ok(fs.statSync(path.join(tmp, "real-beats", b.file)).size > 1000);
 	});
 
 	it("a slideshow fails the motion check", { skip: !process.env.LH_MANIM_PYTHON, timeout: 120_000 }, async () => {

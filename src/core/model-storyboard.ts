@@ -18,8 +18,15 @@
  */
 
 /** Bump when the pass changes enough that stored storyboards should be redone. */
-/** 2 (2026-12-07): beats written as movements of the data, for the kit-based animations. */
-export const STORYBOARD_VERSION = 2;
+/** 2 (2026-12-07): beats written as movements of the data, for the kit-based animations.
+ *  3 (2026-12-11): smaller beats, about a dozen in all, each one walkthrough step with its own clip. */
+export const STORYBOARD_VERSION = 3;
+
+/** The file one movement of a part is kept in, under the paper's animations folder. Pure. */
+export function beatClipName(partId: string, beat: number): string {
+	const safe = partId.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 60) || "part";
+	return `${safe}-beat${beat}.mp4`;
+}
 
 export const MAX_PARTS = 8;
 export const MIN_PARTS = 2;
@@ -50,6 +57,9 @@ export interface StoryboardRender {
 	/** File name under the paper cache's `animations` folder, when ready. */
 	file?: string;
 	durationSec?: number;
+	/** The movements (1-based, the part's steps) that also exist as clips on
+	 *  their own, named by beatClipName. */
+	beats?: number[];
 	/** Why it failed, for the guide to pass on in one line. */
 	error?: string;
 	at: string;
@@ -146,6 +156,8 @@ export function animationBrief(storyboard: PaperStoryboard, part: StoryboardPart
 		"",
 		"Follow one concrete example all the way through, small enough to read: a handful of elements, not the paper's full dimensions. Keep the paper's own names for things. Where the paper gives a real size, show it as a label on the object rather than drawing every element.",
 		"Show each step as the data itself moving and changing shape, not as a box of text; words go in a one-line caption.",
+		"",
+		`Each numbered movement is also shown on its own, beside the walkthrough step that explains it. Begin movement N with self.next_section("beatN") — self.next_section("beat1") before anything is drawn, up to self.next_section("beat${part.steps.length}") — so the clip can be cut there. Each movement must make sense when watched alone: bring what it needs on screen at its start, or carry it over from the movement before.`,
 	];
 	if (part.id === "overview") {
 		lines.push("", "This is the overview: show the whole path end to end, each part as a labelled block the data passes through, so the later animations can open one block each. Do not go inside any single block here.");

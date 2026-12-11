@@ -1,9 +1,9 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Chat } from "@/components/chat";
 import { NewSession } from "@/components/new-session";
 import { SubjectProgressView } from "@/components/subject-progress";
 import type { SubjectView } from "@/components/mode-switch";
-import { SUBJECT_MODES, chatShapeFor, isSubjectMode, slotsConfigured } from "@/src/core";
+import { SUBJECT_MODES, chatShapeFor, isSubjectMode, slotsConfigured, subjectHref } from "@/src/core";
 import { compactionInFlight, defaultModeOf, getSubject, isTurnRunning, readSettingsRecord, subjectChat, subjectProgress, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
@@ -37,6 +37,8 @@ export default async function SubjectPage({
 	if (query.view === "progress") return <SubjectProgressView subject={view} progress={subjectProgress(subject)} />;
 	const configured = slotsConfigured(readSettingsRecord()?.models);
 	const chat = subjectChat(subject, mode);
+	// Chat is no longer offered: a subject without one opens its walkthrough.
+	if (!chat && mode === "chat") redirect(subjectHref(subject.id, "walkthrough"));
 	if (!chat) {
 		const shape = chatShapeFor(subject.kind, mode);
 		return <NewSession key={`${subject.id}:${mode}`} initialConfigured={configured} subject={view} mode={shape.kind} initialPaperMode={shape.paperMode} />;

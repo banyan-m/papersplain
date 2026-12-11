@@ -8,6 +8,27 @@
 
 import type { ShowImageDetails } from "./contracts/chat.ts";
 
+/*
+ * 2026-12-11 (Michael): "the color codes should be different ways of
+ * conceptualizing the same exact information. Not steps." A walkthrough step
+ * is now one small idea seen from five fixed angles, always in the same
+ * colour and order, closed by a line that ties them together. The figure is
+ * replaced by the clip of just this movement and a strip showing where in
+ * the whole model the step is.
+ */
+
+/** The five angles every walkthrough step is seen from, in order. */
+export const SECTION_ANGLES = [
+	{ key: "goal", label: "Why this step", tone: "blue" },
+	{ key: "plain", label: "In plain words", tone: "green" },
+	{ key: "data", label: "What happens to the data", tone: "amber" },
+	{ key: "example", label: "Worked example", tone: "rose" },
+	{ key: "paper", label: "In the paper's terms", tone: "violet" },
+] as const;
+export type SectionAngle = (typeof SECTION_ANGLES)[number]["key"];
+export const MAX_ANGLE_WORDS = 45;
+export const MAX_SUMMARY_WORDS = 40;
+
 export const SECTION_TONES = ["blue", "green", "amber", "rose", "violet"] as const;
 export type SectionTone = (typeof SECTION_TONES)[number];
 /** "stack": figure above the points (layout A). "side": figure pinned
@@ -34,6 +55,48 @@ export interface SectionCardDetails {
 	figure?: ShowImageDetails & { number: number; label?: string; cropped: boolean };
 	points: SectionPoint[];
 	takeaway: string;
+	/** "angles": the points are the five SECTION_ANGLES and the takeaway is
+	 *  the line tying them together. Absent on cards from before 2026-12-11. */
+	kind?: "angles";
+	/** Where the step sits in the whole model: the breakdown's parts, with
+	 *  the current one (null: the recap, the whole model at once). */
+	whole?: { parts: string[]; current: number | null };
+	/** The clip of just this movement (a file under the chat's renders). */
+	clip?: { file: string; beat: number; part: string };
+}
+
+/** The walkthrough step's input: one idea, five angles, one tying line. */
+export interface StepCardInput {
+	title: string;
+	kicker?: string;
+	figure?: number | string;
+	layout?: SectionLayout;
+	angles: Record<SectionAngle, string>;
+	summary: string;
+}
+
+/** Clean a step's input into the card's points; throws with a message the model can act on. */
+export function normalizeStepCard(input: StepCardInput): Omit<SectionCardDetails, "figure" | "whole" | "clip"> {
+	const title = input.title.trim();
+	if (!title) throw new Error("title is empty");
+	const points: SectionPoint[] = SECTION_ANGLES.map(({ key, label, tone }) => {
+		const text = (input.angles?.[key] ?? "").trim();
+		if (!text) throw new Error(`the angle "${key}" (${label}) is empty: every step is seen from all five angles`);
+		if (words(text) > MAX_ANGLE_WORDS) throw new Error(`the angle "${key}" has ${words(text)} words; the limit is ${MAX_ANGLE_WORDS}. The step is too big: cut it, or split it into two steps.`);
+		return { label, text, tone };
+	});
+	const summary = input.summary.trim();
+	if (!summary) throw new Error("summary is empty");
+	if (words(summary) > MAX_SUMMARY_WORDS) throw new Error(`the summary has ${words(summary)} words; the limit is ${MAX_SUMMARY_WORDS}.`);
+	const kicker = input.kicker?.trim();
+	return {
+		title,
+		...(kicker ? { kicker } : {}),
+		layout: input.layout === "side" && input.figure !== undefined ? "side" : "stack",
+		points,
+		takeaway: summary,
+		kind: "angles",
+	};
 }
 
 export interface SectionCardInput {

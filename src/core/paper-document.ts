@@ -150,10 +150,12 @@ export function paperOutline(doc: PaperDocument, figures: readonly OutlineFigure
 		lines.push("", "A breakdown of what this paper builds, part by part, is being prepared right now. Ask for its first part with `animation` (\"overview\"): the call waits for it.");
 	}
 	if (storyboard && storyboard.parts.length > 0) {
-		lines.push("", `How ${storyboard.subject} works, broken into parts you can animate (show one with \`animation\`, by its name):`);
+		lines.push("", `How ${storyboard.subject} works, broken into parts you can animate (show one with \`animation\`, by its name), each with its numbered movements:`);
 		for (const part of storyboard.parts) {
 			const where = [part.section ? `section ${part.section}` : "", part.figure ? `Figure ${part.figure}` : ""].filter(Boolean).join(", ");
 			lines.push(`  ${part.id} — ${part.title}${where ? ` (${where})` : ""}: ${part.summary}`);
+			// Each movement is one walkthrough step (its \`beat\` on the step's card).
+			part.steps.forEach((step, i) => lines.push(`    ${i + 1}. ${step}`));
 		}
 	}
 

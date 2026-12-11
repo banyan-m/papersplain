@@ -302,25 +302,8 @@ export function DraftShell({
 								<StatsBar
 									dictationSlot={<DictationBar dictation={dictation} />}
 									turns={[]}
-									leadingSlot={mode === "paper" && !subjectCopy ? (
-									<div className="pointer-events-auto flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="paper-mode-switch">
-										{(["walkthrough", "chat"] as const).map((m) => (
-											<button
-												key={m}
-												type="button"
-												data-testid={`paper-mode-${m}`}
-												aria-pressed={paperMode === m}
-												onClick={() => onPaperMode?.(m)}
-												className={
-													"rounded-sm px-2 py-0.5 text-[11px] transition-colors" +
-													(paperMode === m ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")
-												}
-											>
-												{m === "walkthrough" ? "Walkthrough" : "Free chat"}
-											</button>
-										))}
-									</div>
-									) : undefined}
+									// No paper-mode toggle: Chat is no longer offered (2026-12-11), a
+									// new paper always opens its walkthrough.
 								/>
 							</div>
 						</div>

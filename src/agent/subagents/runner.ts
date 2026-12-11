@@ -28,7 +28,7 @@ import {
 import { toyDataContext } from "../../core/paper-cache.ts";
 import { runToyDataMaker } from "./toy-data-maker.ts";
 import { ensurePaperFormulas } from "./paper-formulas.ts";
-import type { StoryboardRender } from "../../core/model-storyboard.ts";
+import { beatClipName, type StoryboardRender } from "../../core/model-storyboard.ts";
 import { animationsDir, chatCacheKey, chatPaperKey, chatToyData, paperKeyForFile, readManifest, setChatPaper, toyDir, updateManifest } from "./paper-cache-store.ts";
 import { ensurePaperDocument } from "./paper-document.ts";
 import { resolvePaperOrSourcePath } from "../tools/paper-fetch.ts";
@@ -602,7 +602,23 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					try {
 						await fs.mkdir(animationsDir(paperKey), { recursive: true });
 						await fs.copyFile(path.join(chatRendersDir(job.chatId), result.file), path.join(animationsDir(paperKey), file));
-						markRender({ state: "ready", file, ...(result.durationSec ? { durationSec: result.durationSec } : {}), at: new Date().toISOString() });
+						// Each movement on its own, for the walkthrough step that explains it.
+						const beats: number[] = [];
+						for (const beat of result.beats ?? []) {
+							try {
+								await fs.copyFile(path.join(chatRendersDir(job.chatId), beat.file), path.join(animationsDir(paperKey), beatClipName(part, beat.beat)));
+								beats.push(beat.beat);
+							} catch {
+								// That step goes without its clip.
+							}
+						}
+						markRender({
+							state: "ready",
+							file,
+							...(result.durationSec ? { durationSec: result.durationSec } : {}),
+							...(beats.length > 0 ? { beats } : {}),
+							at: new Date().toISOString(),
+						});
 					} catch (err) {
 						markRender({ state: "ready", at: new Date().toISOString() });
 						console.error(`[animation ${paperKey}/${part}] could not be filed with the paper:`, err instanceof Error ? err.message : err);

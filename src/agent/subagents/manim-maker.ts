@@ -57,6 +57,15 @@ export interface ManimRender {
 	frames: { png: Buffer; atSec: number; caption?: string }[];
 	/** Absent when it could not be measured (and from test renderers). */
 	motion?: ClipMotion;
+	/** Final renders only: the clip cut at each `self.next_section(name)`,
+	 *  in order (Manim's --save_sections). */
+	sections?: { name: string; video: string; durationSec: number }[];
+}
+
+/** Which movement a section name marks: "beat3" → 3. Pure. */
+export function beatOfSection(name: string): number | null {
+	const match = /^beat(\d{1,2})$/.exec(name.trim());
+	return match ? Number(match[1]) : null;
 }
 
 /** The bar a preview must clear before it is delivered. */
@@ -216,6 +225,9 @@ MOTION IS THE EXPLANATION. You are making a 3Blue1Brown-style explainer, not sli
 - SHOW SHAPE, NOT SCALE: a handful of elements standing for many, the real count in the caption or a label.
 - FINISH ON THE ANSWER: the last picture is the thing to remember, held about two seconds.
 - Keep everything inside the frame (about 14 units wide by 8 high). Nothing may overlap unless intended.
+- MOVEMENTS SHOWN ON THEIR OWN: when the brief asks for \`self.next_section("beatN")\` calls, put one at the
+  start of each numbered movement exactly as asked. Each movement is also played alone beside the step that
+  explains it, so a movement must not depend on a caption or object that the movement before removed.
 - One idea, fewest elements. Animate only what the brief specifies; never invent steps. Where the brief
   gives no numbers, small made-up example values are fine; say so in your notes.
 
@@ -336,7 +348,28 @@ export async function runManimMaker(input: ManimMakerInput, opts: ManimMakerOpti
 			const final = await renderer.render(currentCode, "final", opts.abortSignal);
 			await fs.mkdir(path.dirname(opts.outputPath), { recursive: true });
 			await fs.copyFile(final.video, opts.outputPath);
-			return { title, file: path.basename(opts.outputPath), durationSec: final.durationSec, notes: finalText || undefined };
+			// Each marked movement as its own clip, beside the whole one, so a
+			// walkthrough step can show just its movement.
+			const beats: NonNullable<ManimResult["beats"]> = [];
+			const base = opts.outputPath.replace(/\.mp4$/, "");
+			for (const section of final.sections ?? []) {
+				const beat = beatOfSection(section.name);
+				if (beat === null || beats.some((b) => b.beat === beat)) continue;
+				const file = `${base}-beat${beat}.mp4`;
+				try {
+					await fs.copyFile(section.video, file);
+					beats.push({ beat, file: path.basename(file), durationSec: section.durationSec });
+				} catch {
+					// A missing section clip only costs that step its clip.
+				}
+			}
+			return {
+				title,
+				file: path.basename(opts.outputPath),
+				durationSec: final.durationSec,
+				...(beats.length > 0 ? { beats } : {}),
+				notes: finalText || undefined,
+			};
 		};
 
 		try {
@@ -549,8 +582,8 @@ export function createManimRenderer(options: { dataDir?: string } = {}): ManimRe
 			await fs.copyFile(EXPLAINER_KIT, path.join(dir, "explainer_kit.py"));
 			const run = await runProcess(
 				python,
-				["-I", "-m", "manim", "render", quality === "final" ? "-qm" : "-ql", "--disable_caching", "--progress_bar", "none",
-					"--media_dir", path.join(dir, "media"), "-o", "clip", "scene.py", MANIM_SCENE_CLASS],
+				["-I", "-m", "manim", "render", quality === "final" ? "-qm" : "-ql", ...(quality === "final" ? ["--save_sections"] : []),
+					"--disable_caching", "--progress_bar", "none", "--media_dir", path.join(dir, "media"), "-o", "clip", "scene.py", MANIM_SCENE_CLASS],
 				{ cwd: dir, signal, timeoutMs: quality === "final" ? 15 * 60_000 : 5 * 60_000, scrubEnv: true },
 			);
 			if (run.timedOut) throw new Error(`the render timed out (${quality === "final" ? 15 : 5} minutes). Shorten or simplify the animation.`);
@@ -572,13 +605,29 @@ export function createManimRenderer(options: { dataDir?: string } = {}): ManimRe
 			}
 			frames.push({ png: await fs.readFile(review.last), atSec: review.duration, caption: "Last frame, full size:" });
 			const motion: ClipMotion = { moving: review.motion.moving, longestStill: review.motion.longest_still, stills: review.motion.stills };
-			return { video, durationSec: review.duration, frames, motion };
+			const sections = quality === "final" ? await readSections(path.dirname(video)) : [];
+			return { video, durationSec: review.duration, frames, motion, ...(sections.length > 0 ? { sections } : {}) };
 		},
 		async dispose() {
 			if (workDir) await fs.rm(workDir, { recursive: true, force: true });
 			workDir = null;
 		},
 	};
+}
+
+/** The clips Manim's --save_sections wrote beside the video, in order. */
+async function readSections(videoDir: string): Promise<NonNullable<ManimRender["sections"]>> {
+	const dir = path.join(videoDir, "sections");
+	try {
+		const index = (await fs.readdir(dir)).find((name) => name.endsWith(".json"));
+		if (!index) return [];
+		const entries = JSON.parse(await fs.readFile(path.join(dir, index), "utf8")) as { name?: unknown; video?: unknown; duration?: unknown }[];
+		return entries
+			.filter((e) => typeof e.name === "string" && typeof e.video === "string" && !String(e.video).includes("/"))
+			.map((e) => ({ name: String(e.name), video: path.join(dir, String(e.video)), durationSec: Number(e.duration) || 0 }));
+	} catch {
+		return [];
+	}
 }
 
 async function findMp4(dir: string): Promise<string | null> {
@@ -591,7 +640,7 @@ async function findMp4(dir: string): Promise<string | null> {
 	for (const entry of entries) {
 		const full = path.join(dir, entry.name);
 		if (entry.isFile() && entry.name.endsWith(".mp4") && !full.includes("partial_movie_files")) return full;
-		if (entry.isDirectory() && entry.name !== "partial_movie_files") {
+		if (entry.isDirectory() && entry.name !== "partial_movie_files" && entry.name !== "sections") {
 			const nested = await findMp4(full);
 			if (nested) return nested;
 		}

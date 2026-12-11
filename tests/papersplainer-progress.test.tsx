@@ -54,7 +54,7 @@ describe("the outline tool", () => {
 	});
 
 	it("the walkthrough is told to keep it; free chat is not", () => {
-		assert.match(guideModeInstructions("walkthrough"), /call `outline` with the sections/);
+		assert.match(guideModeInstructions("walkthrough"), /call `outline` with every step you will take, in order \(15 to 17 short titles, the last one "Recap"\)/);
 		assert.ok(!guideModeInstructions("chat").includes("outline"));
 	});
 });

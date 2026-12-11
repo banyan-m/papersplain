@@ -20,6 +20,16 @@ export type SubjectKind = "paper" | "topic";
 export const SUBJECT_MODES = ["walkthrough", "chat", "practice"] as const;
 export type SubjectMode = (typeof SUBJECT_MODES)[number];
 
+/** The modes a subject offers (Michael, 2026-12-11: "we just need walkthrough
+ *  and practice"). Chat stays a SubjectMode so the conversations made before
+ *  can still be opened, but no new one is started. */
+export const OFFERED_MODES = ["walkthrough", "practice"] as const satisfies readonly SubjectMode[];
+
+/** The modes the switch shows: the offered ones, plus Chat for a subject that already has one. Pure. */
+export function shownModes(started: readonly SubjectMode[]): SubjectMode[] {
+	return SUBJECT_MODES.filter((mode) => (OFFERED_MODES as readonly SubjectMode[]).includes(mode) || started.includes(mode));
+}
+
 export function isSubjectMode(value: unknown): value is SubjectMode {
 	return typeof value === "string" && (SUBJECT_MODES as readonly string[]).includes(value);
 }

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { renderToStaticMarkup as plainMarkup } from "react-dom/server";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { ModeSwitch, ProgressButton, type SubjectView } from "../components/mode-switch.tsx";
+import { shownModes } from "../src/core/contracts/subject.ts";
 import { DraftShell, startSubjectDraft, subjectDraftCopy } from "../components/new-session.tsx";
 import { SubjectRow, subjectMeta } from "../components/sidebar.tsx";
 import { DeleteSessionBody } from "../components/delete-session-dialog.tsx";
@@ -55,7 +56,7 @@ describe("SubjectRow", () => {
 });
 
 describe("ModeSwitch", () => {
-	it("three joined links in order, the current one marked", () => {
+	it("an old Chat conversation is still listed, in order, the current one marked", () => {
 		const html = plainMarkup(<ModeSwitch subject={view({ mode: "chat", modes: ["walkthrough", "chat"] })} />);
 		const labels = [...html.matchAll(/data-testid="mode-(walkthrough|chat|practice)"/g)].map((m) => m[1]);
 		assert.deepEqual(labels, ["walkthrough", "chat", "practice"]);
@@ -66,6 +67,14 @@ describe("ModeSwitch", () => {
 		assert.equal((html.match(/data-started=""/g) ?? []).length, 2, "modes that already have a conversation");
 		assert.match(html, />Walkthrough<\/a>.*>Chat<\/a>.*>Practice<\/a>/s);
 		assert.ok(!html.includes("uppercase"));
+	});
+
+	it("offers only Walkthrough and Practice; Chat shows only for a subject that already has one", () => {
+		const html = plainMarkup(<ModeSwitch subject={view({ mode: "walkthrough", modes: ["walkthrough"] })} />);
+		const labels = [...html.matchAll(/data-testid="mode-(walkthrough|chat|practice)"/g)].map((m) => m[1]);
+		assert.deepEqual(labels, ["walkthrough", "practice"]);
+		assert.deepEqual(shownModes([]), ["walkthrough", "practice"]);
+		assert.deepEqual(shownModes(["chat"]), ["walkthrough", "chat", "practice"]);
 	});
 
 	it("the Progress button is a small labelled link to the progress view", () => {

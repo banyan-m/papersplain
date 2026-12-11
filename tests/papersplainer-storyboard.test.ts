@@ -14,7 +14,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "papersplainer-storyboard-"));
 process.env.LH_DATA_DIR = TMP;
 after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
-const { animationBrief, findPart, normalizeStoryboard, renderStateOf, MAX_PARTS, STORYBOARD_VERSION } = await import("../src/core/model-storyboard.ts");
+const { animationBrief, beatClipName, findPart, normalizeStoryboard, renderStateOf, MAX_PARTS, STORYBOARD_VERSION } = await import("../src/core/model-storyboard.ts");
 const { storyboardText } = await import("../src/agent/subagents/model-storyboard.ts");
 const { describeDocument, paperOutline } = await import("../src/core/paper-document.ts");
 const { renderJobTools } = await import("../src/agent/tools/jobs.ts");
@@ -103,6 +103,9 @@ describe("the brief handed to the animation maker", () => {
 		assert.match(brief, /Data that leaves: A token sequence/);
 		assert.match(brief, /small enough to read/);
 		assert.ok(!brief.includes("whole path end to end"), "only the overview is told to stay outside the blocks");
+		assert.match(brief, /self\.next_section\("beat1"\) before anything is drawn, up to self\.next_section\("beat2"\)/);
+		assert.equal(beatClipName("gene-tokenizer", 2), "gene-tokenizer-beat2.mp4");
+		assert.equal(beatClipName("a/b c", 1), "a-b-c-beat1.mp4");
 	});
 
 	it("tells the overview to stay out of the components", () => {
@@ -141,9 +144,10 @@ describe("the outline the guide reads", () => {
 		const doc = describeDocument(markdown, "pdf-text", 1, "now");
 		const s = normalizeStoryboard(reply({ parts: [{ ...part(), id: "overview", title: "The whole path", section: 11, figure: "M.1" }, part()] }), "now")!;
 		const outline = paperOutline(doc, [], s);
-		assert.match(outline, /How CellGemma, a model that predicts .*, broken into parts you can animate \(show one with `animation`, by its name\):/);
+		assert.match(outline, /How CellGemma, a model that predicts .*, broken into parts you can animate \(show one with `animation`, by its name\), each with its numbered movements:/);
 		assert.match(outline, /overview — The whole path \(section 11, Figure M\.1\): /);
 		assert.match(outline, /gene-tokenizer — One gene, one token: Maps each gene symbol/);
+		assert.match(outline, /gene-tokenizer — One gene, one token: .*\n {4}1\. Each symbol is looked up/);
 		assert.ok(!paperOutline(doc, []).includes("broken into parts"), "a paper with no breakdown says nothing about one");
 	});
 });

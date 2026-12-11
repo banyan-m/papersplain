@@ -275,6 +275,9 @@ export interface ManimResult {
 	file: string;
 	/** Clip length in seconds, when known. */
 	durationSec?: number;
+	/** papersplainer: each numbered movement of the clip on its own (from
+	 *  `self.next_section("beat<N>")`), as files beside it. */
+	beats?: { beat: number; file: string; durationSec: number }[];
 	notes?: string;
 }
 

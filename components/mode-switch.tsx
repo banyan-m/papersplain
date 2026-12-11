@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The mode switch (papersplainer, owner 2026-11-19): the three conversations
+ * The mode switch (papersplainer, owner 2026-11-19): the conversations
  * of one paper or topic as a single joined control, centered over the
  * conversation. Each segment is a link to the same subject in another mode;
  * a mode with no conversation yet opens its empty first screen.
@@ -12,7 +12,7 @@
 
 import Link from "next/link";
 import { ChartNoAxesColumnIcon } from "lucide-react";
-import { SUBJECT_MODES, subjectHref, type SubjectKind, type SubjectMode } from "@/src/core";
+import { shownModes, subjectHref, type SubjectKind, type SubjectMode } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
 
@@ -37,7 +37,7 @@ export function ModeSwitch({ subject, className, none = false }: { subject: Subj
 			// filled one (the same fill the sidebar's selected row uses).
 			className={cn("lh-no-drag inline-flex items-center overflow-hidden rounded-lg border border-border/70 bg-background p-0.5", className)}
 		>
-			{SUBJECT_MODES.map((mode) => {
+			{shownModes(subject.modes).map((mode) => {
 				const current = !none && mode === subject.mode;
 				return (
 					<Link

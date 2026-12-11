@@ -65,14 +65,13 @@ describe("the paper draft view", () => {
 		assert.deepEqual(practice.calls[0]!.body, { title: "integrals", kind: "practice" });
 	});
 
-	it("shows the paper copy and the walkthrough | free chat switch", () => {
+	it("shows the paper copy and no walkthrough | free chat switch (Chat is no longer offered)", () => {
 		const html = renderToStaticMarkup(
 			<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="paper" paperMode="walkthrough" onPaperMode={() => {}} />,
 		);
 		assert.match(html, /New paper session/);
 		assert.match(html, /one section at a time/);
-		assert.match(html, /data-testid="paper-mode-walkthrough"[^>]*aria-pressed="true"/);
-		assert.match(html, /data-testid="paper-mode-chat"[^>]*aria-pressed="false"/);
+		assert.doesNotMatch(html, /paper-mode-switch/);
 		assert.match(html, /Paste the paper&#x27;s PDF path or link/);
 	});
 
