@@ -106,12 +106,13 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	if (
 		result.toolName === "quiz" ||
 		result.toolName === "probe" ||
+		result.toolName === "check" ||
 		result.toolName === "explain" ||
 		result.toolName === "recall"
 	) {
 		const heading =
-			result.toolName === "quiz"
-				? "Quiz"
+			result.toolName === "quiz" || result.toolName === "check"
+				? result.toolName === "check" ? "Check" : "Quiz"
 				: result.toolName === "probe"
 					? "Probe"
 					: result.toolName === "recall"

@@ -8,9 +8,18 @@
 
 import { modeOfChat } from "../core/contracts/subject.ts";
 import { transcriptForNotebook } from "../core/notebook.ts";
+import { outlineOf } from "../core/subject-progress.ts";
+import type { SubjectRecord } from "../core/contracts/subject.ts";
 import type { PiEngine } from "../agent/models.ts";
 import { runNotebookUpdate } from "../agent/subagents/notebook.ts";
 import { stores } from "./stores.ts";
+
+/** The walkthrough's step titles, as its outline last recorded them. */
+function walkthroughSteps(subject: SubjectRecord): string[] {
+	const id = subject.chats.walkthrough;
+	const chat = id ? stores.chatStore.getChat(id) : null;
+	return chat ? outlineOf(chat.messages)?.sections ?? [] : [];
+}
 
 /** Test seam: a scripted engine for the update call. */
 export const notebookModelOverride: { current?: PiEngine } = {};
@@ -43,7 +52,7 @@ export async function updateNotebook(chatId: string, engine?: PiEngine): Promise
 		return false;
 	}
 	const next = await runNotebookUpdate(
-		{ subjectTitle: subject.title, subjectKind: subject.kind, mode: modeOfChat(chat), previous, transcript, seen },
+		{ subjectTitle: subject.title, subjectKind: subject.kind, mode: modeOfChat(chat), previous, transcript, seen, steps: walkthroughSteps(subject) },
 		{ engine: engine ?? notebookModelOverride.current, chatId },
 	);
 	if (!next) return false;

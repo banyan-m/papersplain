@@ -9,6 +9,7 @@ import {
 	explainInputProblems,
 	parseOptionsIfString,
 	probeQuizInputSchema,
+	quizInputBase,
 	quizInputObject,
 	quizInputProblems,
 } from "../core/question-core.ts";
@@ -221,6 +222,38 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
 	execute: async (_toolCallId, input) => {
 		const problems = quizInputProblems(input);
 		if (problems.length > 0) return invalidInputResult("probe", problems);
+		return questionResult();
+	},
+};
+
+/**
+ * papersplainer: the walkthrough's check question (Michael, 2026-12-11: the
+ * understanding bar fills from "both" check questions and what he shows in
+ * conversation). The probe's multiple-choice contract plus `step`, the
+ * walkthrough step it checks; graded by the client like every quiz, and
+ * read back by the understanding meter (core/understanding.ts).
+ */
+export const checkInputSchema = Type.Object({
+	step: Type.Integer({ minimum: 1, maximum: 40, description: "The walkthrough step this question checks: its number in the outline (1 = the first step)." }),
+	...quizInputBase.properties,
+});
+
+export const checkTool: AgentTool<typeof checkInputSchema> = {
+	name: "check",
+	label: "check",
+	description:
+		"Ask the learner ONE graded multiple-choice question on the walkthrough step he just read, then end your turn. " +
+		"The client grades his pick against your correctAnswer and shows the explanation; a right answer on the first try counts toward his understanding of that step. " +
+		"Options only, single answer, an automatic \"I don't know\" choice is added for you. Set `step` to the step's number in the outline. " +
+		"Example arguments — copy the escaping exactly: inside JSON strings a LaTeX backslash is \\\\ and a newline is \\n.\n```json\n" +
+		JSON.stringify({ step: 3, ...quizExampleBody }, null, 2) +
+		"\n```",
+	parameters: checkInputSchema,
+	prepareArguments: prepareQuestionArguments,
+	executionMode: "sequential",
+	execute: async (_toolCallId, input) => {
+		const problems = quizInputProblems(input);
+		if (problems.length > 0) return invalidInputResult("check", problems);
 		return questionResult();
 	},
 };
@@ -452,9 +485,10 @@ export interface GuideToolContext {
 /**
  * papersplainer: the paper guide's tools. Reading (learner files, the pdf
  * reader, fetch_paper for links), asking (ask_user_question, ungraded), and
- * showing (visual, demo, manim, the molecule viewer, show_image). Deliberately NO quiz,
- * explain, plan or probe tools: paper sessions never grade the learner;
- * quizzes are the teach and practice sessions' job.
+ * showing (visual, demo, manim, the molecule viewer, show_image), and since
+ * 2026-12-11 one graded tool, `check`: a multiple-choice question on the
+ * step just read, which fills the understanding bar. Still no quiz,
+ * explain, plan or probe tools.
  */
 export function createGuideTools(ctx: GuideToolContext, enabled?: EnabledTools): Record<string, AgentTool<any>> {
 	const jobContext = { chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable };
@@ -462,6 +496,7 @@ export function createGuideTools(ctx: GuideToolContext, enabled?: EnabledTools):
 		filterEnabledTools(
 			{
 				ask_user_question: askUserQuestionTool,
+				check: checkTool,
 				read: readTool,
 				ls: lsTool,
 				find: findTool,

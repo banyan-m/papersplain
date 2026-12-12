@@ -69,6 +69,7 @@ import { kickNotebook } from "./notebook.ts";
 import { paperConverterModels } from "../agent/subagents/paper-document.ts";
 import { paperFormulaEngine } from "../agent/subagents/paper-formulas.ts";
 import { storyboardEngine } from "../agent/subagents/model-storyboard.ts";
+import { paperTestEngine } from "./paper-test.ts";
 import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import {
@@ -172,6 +173,8 @@ paperConverterModels.cheap = () => resolveEngine("demoBuilder");
 paperFormulaEngine.current = () => resolveEngine("demoBuilder");
 // …and the model storyboard the walkthrough animates.
 storyboardEngine.current = () => resolveEngine("demoBuilder");
+// The final test on a paper is written by the main tutoring model: rigour over cost.
+paperTestEngine.current = () => resolveEngine("teacher");
 
 /** The settings-resolved engine for one role — BYOK (owner, 2026-09-22):
  *  the chain (role override → slot → NOTHING) may end empty, and undefined

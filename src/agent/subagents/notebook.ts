@@ -19,13 +19,14 @@ const INSTRUCTIONS = [
 	"",
 	"You are given the notebook as it stands and the newest part of one conversation. Return the WHOLE updated notebook as one JSON object and nothing else:",
 	"",
-	'{"covered": [...], "solid": [...], "shaky": [...], "asked": [...], "next": "..."}',
+	'{"covered": [...], "solid": [...], "shaky": [...], "asked": [...], "next": "...", "steps": {"<step title>": "solid" | "shaky"}}',
 	"",
 	"- covered: what has been gone through, in order, one short line each (\"Figure 2: ablations\", \"The loss function\"). Add; never drop.",
 	"- solid: what the learner has SHOWN he understands: he answered correctly, explained it back, or used it correctly. The agent explaining something is not evidence. One line each, saying what and how you know.",
 	"- shaky: what he got wrong, was confused by, or asked to have repeated, with the specific mistake when there is one. Move an item to solid only when he later shows it; then remove it here.",
 	"- asked: what he asked about or said he wants (a pace, a depth, a direction, a topic to return to).",
 	"- next: one line on where to pick up.",
+	"- steps: only when the walkthrough's steps are listed below. For each step on which the conversation so far shows his understanding, its exact title mapped to \"solid\" (he explained it back, answered a question on it correctly, or used it correctly) or \"shaky\" (he got it wrong or was confused). Leave out steps with no evidence. Keep earlier marks unless new evidence changes them. Reading a step is not evidence; neither is the agent explaining it.",
 	"",
 	"Rules: only what the conversation shows. No praise, no guesses about ability, nothing about the learner as a person. Each line under 30 words. Merge duplicates. If the new part adds nothing, return the notebook unchanged.",
 ].join("\n");
@@ -38,6 +39,8 @@ export interface NotebookUpdateInput {
 	transcript: string;
 	/** The `seen` map the new notebook should carry. */
 	seen: Record<string, number>;
+	/** The walkthrough's step titles, when it has an outline. */
+	steps?: string[];
 }
 
 export interface NotebookUpdateOptions {
@@ -60,6 +63,9 @@ export async function runNotebookUpdate(input: NotebookUpdateInput, opts: Notebo
 			"",
 			"The notebook as it stands:",
 			notebookText(input.previous) || "(empty)",
+			...(input.steps && input.steps.length > 0
+				? ["", "The walkthrough's steps, with the marks so far:", ...input.steps.map((title, i) => `${i + 1}. ${title}${input.previous?.steps?.[title] ? ` [${input.previous.steps[title]}]` : ""}`)]
+				: []),
 			"",
 			`The newest part of the ${input.mode} conversation:`,
 			"",
@@ -70,5 +76,12 @@ export async function runNotebookUpdate(input: NotebookUpdateInput, opts: Notebo
 	const reply = await streamOnce(streamEngine, INSTRUCTIONS, messages, [], sessionId, engine.level, opts.abortSignal, opts.chatId ? providerEventObserver(opts.chatId, "job:demoBuilder") : undefined, capture);
 	opts.onUsage?.(reply.usage);
 	const text = reply.content.filter((c): c is { type: "text"; text: string } => c.type === "text").map((c) => c.text).join("");
-	return screenNotebook(extractJsonObject(text), input.seen, new Date().toISOString());
+	const next = screenNotebook(extractJsonObject(text), input.seen, new Date().toISOString(), input.steps ?? []);
+	// A reply that dropped the marks keeps the earlier ones (they are never cleared by omission).
+	if (next && input.previous?.steps) {
+		const kept = Object.fromEntries(Object.entries(input.previous.steps).filter(([title]) => (input.steps ?? []).includes(title)));
+		next.steps = { ...kept, ...(next.steps ?? {}) };
+		if (Object.keys(next.steps).length === 0) delete next.steps;
+	}
+	return next;
 }

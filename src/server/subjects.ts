@@ -33,6 +33,7 @@ import { keyValue } from "./keys.ts";
 import { createSession, deleteChatSession, titleFromPrompt, type ChatDeleteMode, type ChatDeleteOutcome } from "./chats.ts";
 import { graphRevision } from "./graph.ts";
 import { stores } from "./stores.ts";
+import { deleteTests } from "./paper-test.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 
 // The paper converter uses Mistral OCR when a Mistral key is saved
@@ -429,5 +430,6 @@ export async function deleteSubject(id: string, mode: ChatDeleteMode): Promise<S
 		chatsRemoved++;
 	}
 	stores.subjectStore.deleteSubject(id);
+	deleteTests(id);
 	return { ok: true, chatsRemoved, graphRevision: graphRevision() };
 }

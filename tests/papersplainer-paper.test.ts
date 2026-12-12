@@ -107,19 +107,20 @@ describe("the guide's prompt and tools", () => {
 		assert.ok(paths.includes("shared/40-formatting.md"));
 		assert.ok(paths.every(isValidSegmentPath));
 		const prompt = composeInstructions("guide");
-		assert.match(prompt, /You never quiz or grade him/);
+		assert.match(prompt, /you check his understanding of each step with one `check` question/);
+		assert.match(prompt, /final test, 20 questions he must pass with 80%/);
 		assert.match(prompt, /fetch_paper/);
 	});
 
 	it("each mode has its own instruction", () => {
-		assert.match(guideModeInstructions("walkthrough"), /STOP and wait/);
+		assert.match(guideModeInstructions("walkthrough"), /followed by one `check` question on it/);
 		assert.match(guideModeInstructions("chat"), /The learner leads/);
 	});
 
-	it("registers reading and showing tools, and no graded or planning tools", () => {
+	it("registers reading and showing tools, one graded tool (check), and no planning tools", () => {
 		const ctx = { chatId: "c", chatStore, jobStore, spawn: () => {} };
 		const names = Object.keys(createGuideTools(ctx)).sort();
-		assert.deepEqual(names, ["animation", "ask_user_question", "demo", "derivation", "fetch_paper", "find", "formula", "grep", "ls", "manim", "molecule", "outline", "paper", "paper_figure", "pdf", "read", "research", "section", "show_image", "toy_data", "visual"]);
+		assert.deepEqual(names, ["animation", "ask_user_question", "check", "demo", "derivation", "fetch_paper", "find", "formula", "grep", "ls", "manim", "molecule", "outline", "paper", "paper_figure", "pdf", "read", "research", "section", "show_image", "toy_data", "visual"]);
 		for (const graded of ["quiz", "explain", "probe", "recall", "plan_init", "probe_done", "problem", "conclude"]) {
 			assert.ok(!names.includes(graded), `${graded} must not be in a paper session`);
 		}

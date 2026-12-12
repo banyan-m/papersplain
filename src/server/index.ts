@@ -8,6 +8,8 @@ export * from "./chat-handler.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
 export * from "./subjects.ts";
+export { subjectUnderstanding } from "./understanding.ts";
+export { readTests, settleTestWriting, startTest, submitTest, testState, TestSubmitError, type TestState } from "./paper-test.ts";
 export * from "./agent-overview.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";

@@ -2,9 +2,10 @@ import { notFound, redirect } from "next/navigation";
 import { Chat } from "@/components/chat";
 import { NewSession } from "@/components/new-session";
 import { SubjectProgressView } from "@/components/subject-progress";
+import { FinalTestView } from "@/components/final-test";
 import type { SubjectView } from "@/components/mode-switch";
 import { SUBJECT_MODES, chatShapeFor, isSubjectMode, slotsConfigured, subjectHref } from "@/src/core";
-import { compactionInFlight, defaultModeOf, getSubject, isTurnRunning, readSettingsRecord, subjectChat, subjectProgress, turnFailure } from "@/src/server";
+import { compactionInFlight, defaultModeOf, getSubject, isTurnRunning, readSettingsRecord, subjectChat, subjectProgress, testState, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,12 @@ export default async function SubjectPage({
 	};
 	// ?view=progress: the fourth view — not a conversation.
 	if (query.view === "progress") return <SubjectProgressView subject={view} progress={subjectProgress(subject)} />;
+	// papersplainer (2026-12-11): a paper's Practice tab is its final test.
+	// Practice problems from before stay reachable with ?view=problems.
+	if (mode === "practice" && subject.kind === "paper" && query.view !== "problems") {
+		const problems = subjectChat(subject, "practice");
+		return <FinalTestView subject={view} initial={testState(subject.id)} problemsHref={problems ? `${subjectHref(subject.id, "practice")}&view=problems` : undefined} />;
+	}
 	const configured = slotsConfigured(readSettingsRecord()?.models);
 	const chat = subjectChat(subject, mode);
 	// Chat is no longer offered: a subject without one opens its walkthrough.

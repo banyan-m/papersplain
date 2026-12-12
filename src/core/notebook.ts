@@ -25,6 +25,11 @@ export interface SubjectNotebook {
 	next?: string;
 	/** How many messages of each conversation are already folded in. */
 	seen: Record<string, number>;
+	/** papersplainer (2026-12-11): the walkthrough steps, by exact title, on
+	 *  which the conversation shows his understanding: "solid" (he explained
+	 *  it back, answered or used it correctly) or "shaky". Feeds the
+	 *  understanding bar beside the check questions. */
+	steps?: Record<string, "solid" | "shaky">;
 }
 
 export const NOTEBOOK_LIMITS = { covered: 14, solid: 10, shaky: 10, asked: 10, itemChars: 220 } as const;
@@ -49,13 +54,25 @@ function cleanList(value: unknown, max: number): string[] {
 
 /** Keep what is usable from the model's reply. Null when the reply holds
  *  nothing (the previous notebook then stands). */
-export function screenNotebook(reply: unknown, seen: Record<string, number>, now: string): SubjectNotebook | null {
+export function screenNotebook(reply: unknown, seen: Record<string, number>, now: string, stepTitles: readonly string[] = []): SubjectNotebook | null {
 	if (typeof reply !== "object" || reply === null || Array.isArray(reply)) return null;
 	const r = reply as Record<string, unknown>;
 	const lists = Object.fromEntries(LISTS.map((k) => [k, cleanList(r[k], NOTEBOOK_LIMITS[k])])) as Record<ListKey, string[]>;
 	const next = typeof r.next === "string" ? r.next.replace(/\s+/g, " ").trim().slice(0, NOTEBOOK_LIMITS.itemChars) : "";
 	if (LISTS.every((k) => lists[k].length === 0) && !next) return null;
-	return { updatedAt: now, ...lists, ...(next ? { next } : {}), seen };
+	const steps = screenStepMarks(r.steps, stepTitles);
+	return { updatedAt: now, ...lists, ...(next ? { next } : {}), seen, ...(Object.keys(steps).length > 0 ? { steps } : {}) };
+}
+
+/** Keep only marks on real step titles with a known value. Pure. */
+export function screenStepMarks(value: unknown, stepTitles: readonly string[]): Record<string, "solid" | "shaky"> {
+	const out: Record<string, "solid" | "shaky"> = {};
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return out;
+	const titles = new Set(stepTitles);
+	for (const [title, mark] of Object.entries(value as Record<string, unknown>)) {
+		if (titles.has(title) && (mark === "solid" || mark === "shaky")) out[title] = mark;
+	}
+	return out;
 }
 
 export function isNotebookEmpty(notebook: SubjectNotebook | undefined | null): boolean {

@@ -96,6 +96,7 @@ import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/componen
 import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
 import { TopBar } from "@/components/top-bar";
 import { ModeSwitch, ProgressButton, type SubjectView } from "@/components/mode-switch";
+import { UnderstandingBar } from "@/components/understanding-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginSessionViewInput } from "@/src/core";
@@ -1768,6 +1769,8 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 					{subject && <ProgressButton subject={subject} />}
 				</TopBar>
+				{/* papersplainer: the understanding bar, re-read after every exchange. */}
+				{subject?.kind === "paper" && <UnderstandingBar subjectId={subject.id} refreshKey={`${status}:${nativeMessages.length}`} />}
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
@@ -1888,12 +1891,15 @@ export function Chat({
 										    inset (the band is the authorship mark against the agent's
 										    transparent prose). The "You" label stays — one register
 										    with the thinking labels. */
-										className="my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
+										/* papersplainer (Michael, 2026-12-11): his questions were hard
+										    to find in the transcript. They now sit in a muted forest-green,
+										    well-rounded block, set apart from the agent's prose. */
+										className="my-3 w-full rounded-2xl bg-[#e2ece3] px-4 py-2.5 font-ui text-xs dark:bg-[#1f3326]"
 									>
 												{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
 												    sits INSIDE the rail, same mono-xs register and same 1ch
 												    rail as the thinking rows — one quote geometry. */}
-												<div className="font-medium text-muted-foreground">You</div>
+												<div className="font-medium text-[#3d6b47] dark:text-[#8fbf98]">You</div>
 												<div className="lh-prose whitespace-pre-wrap text-foreground">
 													<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
 												</div>
@@ -1967,6 +1973,7 @@ export function Chat({
 														);
 													case "tool-quiz":
 													case "tool-probe":
+													case "tool-check":
 													case "tool-ask_user_question":
 													case "tool-explain":
 													case "tool-recall": {
@@ -2923,7 +2930,7 @@ export function DockOverlay({
 							) : pending ? (
 								<QuestionDock
 									viewReader={nativeViewReader}
-									toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall"}
+									toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall" | "check"}
 									toolCallId={pending.toolCallId}
 									input={pending.input as never}
 									expanded={expanded}
